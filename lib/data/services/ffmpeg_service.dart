@@ -240,6 +240,7 @@ class FfmpegService {
       await listFile.writeAsString(listContent, encoding: utf8);
 
       final args = [
+        '-hide_banner',
         '-y',
         '-f',
         'concat',
@@ -310,6 +311,7 @@ class FfmpegService {
       final segTimeStr = segmentDurationSeconds.toStringAsFixed(3);
 
       final args = [
+        '-hide_banner',
         '-y',
         '-i',
         inputPath,
@@ -455,12 +457,7 @@ class FfmpegService {
       final trimmed = line.trim();
       if (trimmed.isEmpty) return;
       stderrLines.add(trimmed);
-      final lower = trimmed.toLowerCase();
-      final level = lower.contains('error')
-          ? LogLevel.error
-          : lower.contains('warning') || lower.contains('non-monotonous')
-              ? LogLevel.warning
-              : LogLevel.output;
+      final level = classifyStderrLine(trimmed);
       onLog(level, trimmed);
     }).asFuture<void>();
 
@@ -473,11 +470,86 @@ class FfmpegService {
     }
 
     if (exitCode != 0) {
-      final tailError = stderrLines.isNotEmpty
-          ? stderrLines.reversed.take(3).toList().reversed.join(' | ')
-          : 'Unknown FFmpeg error';
-      throw FfmpegException(tailError, exitCode: exitCode);
+      final friendly = extractFriendlyError(stderrLines, exitCode);
+      throw FfmpegException(friendly, exitCode: exitCode);
     }
+  }
+
+  /// Classifies an FFmpeg stderr line without false-positives on compiler flags.
+  static LogLevel classifyStderrLine(String line) {
+    final trimmed = line.trim();
+    final lower = trimmed.toLowerCase();
+
+    // Ignore FFmpeg build/banner lines (which can contain "-Werror=...").
+    if (lower.startsWith('configuration:') ||
+        lower.startsWith('built with ') ||
+        lower.startsWith('ffmpeg version ')) {
+      return LogLevel.output;
+    }
+
+    if (lower.contains('no space left on device') ||
+        lower.contains('permission denied') ||
+        lower.contains('invalid data found') ||
+        lower.contains('conversion failed') ||
+        lower.contains('error opening') ||
+        lower.contains('error writing') ||
+        lower.contains('error muxing') ||
+        lower.contains('error submitting') ||
+        lower.contains('error code:') ||
+        lower.contains('failed:') ||
+        RegExp(r'\berror\b').hasMatch(lower)) {
+      return LogLevel.error;
+    }
+
+    if (lower.contains('warning') || lower.contains('non-monotonous')) {
+      return LogLevel.warning;
+    }
+
+    return LogLevel.output;
+  }
+
+  /// Extracts a human-friendly root cause from FFmpeg stderr lines.
+  static String extractFriendlyError(List<String> stderrLines, int exitCode) {
+    final joinedLower = stderrLines.join('\n').toLowerCase();
+
+    if (joinedLower.contains('no space left on device') ||
+        joinedLower.contains('error code: -28')) {
+      return 'Not enough free disk space in the output folder (No space left on device). Free up space or choose a different output folder.';
+    }
+    if (joinedLower.contains('permission denied')) {
+      return 'Permission denied while writing to the output folder. Choose a writable folder and try again.';
+    }
+    if (joinedLower.contains('read-only file system')) {
+      return 'The selected output folder is on a read-only drive. Choose a different output folder.';
+    }
+    if (joinedLower.contains('no such file or directory')) {
+      return 'An input file or output folder could not be found. Check that the files were not moved or renamed.';
+    }
+    if (joinedLower.contains('moov atom not found') ||
+        joinedLower.contains('invalid data found')) {
+      return 'One of the input video files appears corrupted or incomplete (invalid MP4 data).';
+    }
+
+    // Otherwise, pick meaningful error lines instead of trailing stats/summary.
+    final errorLines = stderrLines.where((line) {
+      final lower = line.toLowerCase();
+      if (lower == 'conversion failed!' ||
+          lower.startsWith('frame=') ||
+          lower.contains('muxing overhead:')) {
+        return false;
+      }
+      return classifyStderrLine(line) == LogLevel.error;
+    }).toList();
+
+    if (errorLines.isNotEmpty) {
+      return errorLines.reversed.take(2).toList().reversed.join(' • ');
+    }
+
+    if (stderrLines.isNotEmpty) {
+      return stderrLines.last;
+    }
+
+    return 'FFmpeg failed unexpectedly.';
   }
 
   static double? _parseFrameRate(String? raw) {
