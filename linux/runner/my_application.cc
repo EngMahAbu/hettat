@@ -11,6 +11,7 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   GtkWindow* main_window;
+  GSettings* gnome_interface_settings;
   FlMethodChannel* theme_channel;
   FlMethodChannel* picker_channel;
 };
@@ -37,6 +38,17 @@ static void set_gtk_dark_theme(gboolean prefer_dark) {
     g_object_set(settings, "gtk-application-prefer-dark-theme", prefer_dark,
                  nullptr);
   }
+}
+
+static void system_theme_changed_cb(GSettings* settings,
+                                    const gchar* key,
+                                    gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->theme_channel == nullptr) return;
+  gboolean is_dark = is_gnome_system_dark();
+  g_autoptr(FlValue) arg = fl_value_new_bool(is_dark);
+  fl_method_channel_invoke_method(self->theme_channel, "onSystemThemeChanged",
+                                  arg, nullptr, nullptr, nullptr);
 }
 
 static void theme_method_call_cb(FlMethodChannel* channel,
@@ -174,7 +186,6 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
-  g_setenv("GTK_USE_PORTAL", "1", FALSE);
   MyApplication* self = MY_APPLICATION(application);
   set_gtk_dark_theme(is_gnome_system_dark());
   GtkWindow* window =
@@ -234,6 +245,20 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->picker_channel, picker_method_call_cb, self, nullptr);
 
+  // Listen for live GNOME system theme changes (Light <-> Dark).
+  GSettingsSchemaSource* source = g_settings_schema_source_get_default();
+  if (source != nullptr) {
+    g_autoptr(GSettingsSchema) schema = g_settings_schema_source_lookup(
+        source, "org.gnome.desktop.interface", TRUE);
+    if (schema != nullptr &&
+        g_settings_schema_has_key(schema, "color-scheme")) {
+      self->gnome_interface_settings =
+          g_settings_new("org.gnome.desktop.interface");
+      g_signal_connect(self->gnome_interface_settings, "changed::color-scheme",
+                       G_CALLBACK(system_theme_changed_cb), self);
+    }
+  }
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -270,6 +295,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->gnome_interface_settings);
   g_clear_object(&self->theme_channel);
   g_clear_object(&self->picker_channel);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
