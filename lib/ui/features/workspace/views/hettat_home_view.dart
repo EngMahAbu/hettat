@@ -4,6 +4,7 @@ import 'widgets/console_drawer.dart';
 import 'widgets/file_list_panel.dart';
 import 'widgets/mode_selector.dart';
 import 'widgets/results_panel.dart';
+import 'widgets/settings_dialog.dart';
 import 'widgets/settings_panel.dart';
 
 class HettatHomeView extends StatelessWidget {
@@ -78,36 +79,29 @@ class HettatHomeView extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    if (tools != null)
+                    if (tools != null && !tools.isReady) ...[
                       Tooltip(
-                        message: tools.isReady
-                            ? (tools.ffmpegVersion ?? 'FFmpeg ready')
-                            : (tools.errorMessage ?? 'FFmpeg missing'),
+                        message: tools.errorMessage ?? 'FFmpeg missing',
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color: (tools.isReady ? Colors.green : scheme.error)
-                                .withValues(alpha: 0.14),
+                            color: scheme.error.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                tools.isReady
-                                    ? Icons.check_circle_rounded
-                                    : Icons.error_rounded,
+                                Icons.error_rounded,
                                 size: 14,
-                                color: tools.isReady
-                                    ? Colors.greenAccent
-                                    : scheme.error,
+                                color: scheme.error,
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                tools.isReady ? 'FFmpeg Ready' : 'FFmpeg Missing',
+                                'FFmpeg Missing',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -116,7 +110,8 @@ class HettatHomeView extends StatelessWidget {
                           ),
                         ),
                       ),
-                    const SizedBox(width: 8),
+                      const SizedBox(width: 8),
+                    ],
                     Badge(
                       isLabelVisible: viewModel.unreadIssuesCount > 0,
                       label: Text('${viewModel.unreadIssuesCount}'),
@@ -147,6 +142,16 @@ class HettatHomeView extends StatelessWidget {
                             ? Icons.light_mode_outlined
                             : Icons.dark_mode_outlined,
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'Settings',
+                      onPressed: () {
+                        showDialog<void>(
+                          context: context,
+                          builder: (_) => SettingsDialog(viewModel: viewModel),
+                        );
+                      },
+                      icon: const Icon(Icons.settings_outlined),
                     ),
                   ],
                 ),

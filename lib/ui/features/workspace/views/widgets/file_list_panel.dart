@@ -1,6 +1,7 @@
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:hettat/core/utils/formatters.dart';
+import 'package:hettat/domain/models/video_file.dart';
 import 'package:hettat/domain/models/workflow_mode.dart';
 import 'package:hettat/ui/features/workspace/view_models/hettat_view_model.dart';
 
@@ -15,6 +16,138 @@ class FileListPanel extends StatefulWidget {
 
 class _FileListPanelState extends State<FileListPanel> {
   bool _isDragging = false;
+
+  // Tracks smooth swap animation when reordering via Up/Down arrows.
+  int _swapToken = 0;
+  final Map<String, double> _swapStartOffsets = {};
+
+  void _animateSwap(int indexA, int indexB, VoidCallback performMove) {
+    final files = widget.viewModel.inputFiles;
+    if (indexA < 0 ||
+        indexB < 0 ||
+        indexA >= files.length ||
+        indexB >= files.length) {
+      return;
+    }
+    final pathA = files[indexA].path;
+    final pathB = files[indexB].path;
+    final direction = indexB > indexA ? 1.0 : -1.0;
+
+    setState(() {
+      _swapToken++;
+      _swapStartOffsets
+        ..clear()
+        ..[pathA] = -direction * 0.85
+        ..[pathB] = direction * 0.85;
+    });
+    performMove();
+  }
+
+  Widget _buildReorderableList(BuildContext context) {
+    final vm = widget.viewModel;
+    final files = vm.inputFiles;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return ReorderableListView.builder(
+      padding: const EdgeInsets.all(8),
+      buildDefaultDragHandles: false,
+      itemCount: files.length,
+      onReorderItem: (oldIndex, newIndex) {
+        _swapStartOffsets.clear();
+        vm.reorderFiles(oldIndex, newIndex);
+      },
+      proxyDecorator: (child, index, animation) {
+        return AnimatedBuilder(
+          animation: animation,
+          builder: (context, _) {
+            final t = Curves.easeInOut.transform(animation.value);
+            return Material(
+              color: Colors.transparent,
+              child: Transform.scale(
+                scale: 1.0 + (0.015 * t),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.35 * t),
+                          blurRadius: 14 * t,
+                          offset: Offset(0, 6 * t),
+                        ),
+                      ],
+                    ),
+                    child: _VideoCard(
+                      file: files[index],
+                      index: index,
+                      totalCount: files.length,
+                      mode: vm.mode,
+                      isProcessing: vm.isProcessing,
+                      isDragged: true,
+                      onMoveUp: () {},
+                      onMoveDown: () {},
+                      onRemove: () {},
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+      itemBuilder: (context, index) {
+        final file = files[index];
+        final startOffsetY = _swapStartOffsets[file.path] ?? 0.0;
+
+        Widget card = Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _VideoCard(
+            file: file,
+            index: index,
+            totalCount: files.length,
+            mode: vm.mode,
+            isProcessing: vm.isProcessing,
+            isDragged: false,
+            onMoveUp: () => _animateSwap(
+              index,
+              index - 1,
+              () => vm.moveFileUp(index),
+            ),
+            onMoveDown: () => _animateSwap(
+              index,
+              index + 1,
+              () => vm.moveFileDown(index),
+            ),
+            onRemove: () => vm.removeFile(index),
+          ),
+        );
+
+        if (startOffsetY != 0.0) {
+          card = TweenAnimationBuilder<double>(
+            key: ValueKey('${file.path}_$_swapToken'),
+            tween: Tween<double>(begin: startOffsetY, end: 0.0),
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            builder: (context, dy, child) => FractionalTranslation(
+              translation: Offset(0, dy),
+              child: child,
+            ),
+            child: card,
+          );
+        }
+
+        return KeyedSubtree(
+          key: ValueKey(file.path),
+          child: Theme(
+            data: theme.copyWith(colorScheme: scheme),
+            child: card,
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -31,13 +164,14 @@ class _FileListPanelState extends State<FileListPanel> {
           children: [
             Row(
               children: [
-                Icon(Icons.video_library_rounded, size: 20, color: scheme.primary),
+                Icon(Icons.video_library_rounded,
+                    size: 20, color: scheme.primary),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     vm.mode == WorkflowMode.splitOnly
                         ? 'Input Recording'
-                        : 'Input Recordings (in order)',
+                        : 'Input Recordings',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleMedium?.copyWith(
@@ -57,7 +191,9 @@ class _FileListPanelState extends State<FileListPanel> {
                   onPressed: vm.isProcessing ? null : vm.pickFiles,
                   icon: const Icon(Icons.add_rounded, size: 18),
                   label: Text(
-                    vm.mode == WorkflowMode.splitOnly ? 'Select Video' : 'Add Videos',
+                    vm.mode == WorkflowMode.splitOnly
+                        ? 'Select Video'
+                        : 'Add Videos',
                   ),
                 ),
               ],
@@ -136,136 +272,12 @@ class _FileListPanelState extends State<FileListPanel> {
                               mode: vm.mode,
                               onPick: vm.pickFiles,
                             )
-                          : ReorderableListView.builder(
-                              padding: const EdgeInsets.all(8),
-                              buildDefaultDragHandles: false,
-                              itemCount: files.length,
-                              onReorderItem: vm.reorderFiles,
-                              itemBuilder: (context, index) {
-                                final file = files[index];
-                                return Container(
-                                  key: ValueKey(file.path),
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  decoration: BoxDecoration(
-                                    color: scheme.surfaceContainerLow,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: scheme.outlineVariant
-                                          .withValues(alpha: 0.35),
-                                    ),
-                                  ),
-                                  child: ListTile(
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 4,
-                                    ),
-                                    leading: vm.mode == WorkflowMode.splitOnly
-                                        ? CircleAvatar(
-                                            radius: 16,
-                                            backgroundColor: scheme.primary
-                                                .withValues(alpha: 0.15),
-                                            child: Icon(
-                                              Icons.movie_outlined,
-                                              size: 18,
-                                              color: scheme.primary,
-                                            ),
-                                          )
-                                        : ReorderableDragStartListener(
-                                            index: index,
-                                            enabled: !vm.isProcessing,
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(
-                                                  Icons.drag_indicator_rounded,
-                                                  size: 18,
-                                                  color: scheme.onSurfaceVariant,
-                                                ),
-                                                const SizedBox(width: 4),
-                                                CircleAvatar(
-                                                  radius: 13,
-                                                  backgroundColor: scheme.primary
-                                                      .withValues(alpha: 0.16),
-                                                  child: Text(
-                                                    '${index + 1}',
-                                                    style: theme
-                                                        .textTheme.labelMedium
-                                                        ?.copyWith(
-                                                      color: scheme.primary,
-                                                      fontWeight: FontWeight.bold,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                    title: Text(
-                                      file.fileName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodyMedium?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    subtitle: Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Wrap(
-                                        spacing: 8,
-                                        runSpacing: 4,
-                                        children: [
-                                          _MetaBadge(
-                                            icon: Icons.schedule_rounded,
-                                            label: Formatters.duration(file.duration),
-                                          ),
-                                          _MetaBadge(
-                                            icon: Icons.sd_storage_outlined,
-                                            label: Formatters.fileSize(
-                                                file.fileSizeBytes),
-                                          ),
-                                          _MetaBadge(
-                                            icon: Icons.info_outline_rounded,
-                                            label: file.codecSummary,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    trailing: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (files.length > 1) ...[
-                                          IconButton(
-                                            tooltip: 'Move up',
-                                            icon: const Icon(
-                                                Icons.arrow_upward_rounded,
-                                                size: 18),
-                                            onPressed: vm.isProcessing || index == 0
-                                                ? null
-                                                : () => vm.moveFileUp(index),
-                                          ),
-                                          IconButton(
-                                            tooltip: 'Move down',
-                                            icon: const Icon(
-                                                Icons.arrow_downward_rounded,
-                                                size: 18),
-                                            onPressed: vm.isProcessing ||
-                                                    index == files.length - 1
-                                                ? null
-                                                : () => vm.moveFileDown(index),
-                                          ),
-                                        ],
-                                        IconButton(
-                                          tooltip: 'Remove',
-                                          icon: const Icon(Icons.close_rounded,
-                                              size: 18),
-                                          onPressed: vm.isProcessing
-                                              ? null
-                                              : () => vm.removeFile(index),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
+                          : ClipRRect(
+                              borderRadius: BorderRadius.circular(11),
+                              child: _LocalOverlayHost(
+                                listenable: vm,
+                                builder: _buildReorderableList,
+                              ),
                             ),
                 ),
               ),
@@ -289,6 +301,193 @@ class _FileListPanelState extends State<FileListPanel> {
                 ],
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LocalOverlayHost extends StatefulWidget {
+  const _LocalOverlayHost({
+    required this.listenable,
+    required this.builder,
+  });
+
+  final Listenable listenable;
+  final WidgetBuilder builder;
+
+  @override
+  State<_LocalOverlayHost> createState() => _LocalOverlayHostState();
+}
+
+class _LocalOverlayHostState extends State<_LocalOverlayHost> {
+  late final OverlayEntry _entry;
+
+  @override
+  void initState() {
+    super.initState();
+    _entry = OverlayEntry(
+      builder: (context) => ListenableBuilder(
+        listenable: widget.listenable,
+        builder: (context, _) => widget.builder(context),
+      ),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _LocalOverlayHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _entry.markNeedsBuild();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Overlay(initialEntries: [_entry]);
+  }
+}
+
+class _VideoCard extends StatelessWidget {
+  const _VideoCard({
+    required this.file,
+    required this.index,
+    required this.totalCount,
+    required this.mode,
+    required this.isProcessing,
+    required this.isDragged,
+    required this.onMoveUp,
+    required this.onMoveDown,
+    required this.onRemove,
+  });
+
+  final VideoFile file;
+  final int index;
+  final int totalCount;
+  final WorkflowMode mode;
+  final bool isProcessing;
+  final bool isDragged;
+  final VoidCallback onMoveUp;
+  final VoidCallback onMoveDown;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDragged
+            ? scheme.surfaceContainerHigh
+            : scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isDragged
+              ? scheme.primary.withValues(alpha: 0.85)
+              : scheme.outlineVariant.withValues(alpha: 0.35),
+          width: isDragged ? 1.5 : 1,
+        ),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 4,
+        ),
+        leading: mode == WorkflowMode.splitOnly
+            ? CircleAvatar(
+                radius: 16,
+                backgroundColor: scheme.primary.withValues(alpha: 0.15),
+                child: Icon(
+                  Icons.movie_outlined,
+                  size: 18,
+                  color: scheme.primary,
+                ),
+              )
+            : ReorderableDragStartListener(
+                index: index,
+                enabled: !isProcessing,
+                child: MouseRegion(
+                  cursor: isDragged
+                      ? SystemMouseCursors.grabbing
+                      : SystemMouseCursors.grab,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.drag_indicator_rounded,
+                        size: 18,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 4),
+                      CircleAvatar(
+                        radius: 13,
+                        backgroundColor: scheme.primary.withValues(alpha: 0.16),
+                        child: Text(
+                          '${index + 1}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+        title: Text(
+          file.fileName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              _MetaBadge(
+                icon: Icons.schedule_rounded,
+                label: Formatters.duration(file.duration),
+              ),
+              _MetaBadge(
+                icon: Icons.sd_storage_outlined,
+                label: Formatters.fileSize(file.fileSizeBytes),
+              ),
+              _MetaBadge(
+                icon: Icons.info_outline_rounded,
+                label: file.codecSummary,
+              ),
+            ],
+          ),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (totalCount > 1) ...[
+              IconButton(
+                tooltip: 'Move up',
+                icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                onPressed: isProcessing || index == 0 ? null : onMoveUp,
+              ),
+              IconButton(
+                tooltip: 'Move down',
+                icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                onPressed:
+                    isProcessing || index == totalCount - 1 ? null : onMoveDown,
+              ),
+            ],
+            IconButton(
+              tooltip: 'Remove',
+              icon: const Icon(Icons.close_rounded, size: 18),
+              onPressed: isProcessing ? null : onRemove,
+            ),
           ],
         ),
       ),

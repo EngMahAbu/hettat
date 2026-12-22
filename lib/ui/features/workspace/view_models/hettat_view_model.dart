@@ -52,7 +52,7 @@ class HettatViewModel extends ChangeNotifier {
   bool _keepMergedFile = false;
   bool get keepMergedFile => _keepMergedFile;
 
-  bool _autoMergeTinyTail = false;
+  bool _autoMergeTinyTail = true;
   bool get autoMergeTinyTail => _autoMergeTinyTail;
 
   // Execution state

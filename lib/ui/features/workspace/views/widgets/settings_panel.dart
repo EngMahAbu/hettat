@@ -66,7 +66,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
-                    'Lossless (-c copy)',
+                    'Lossless',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: scheme.primary,
                       fontWeight: FontWeight.w600,
@@ -297,9 +297,26 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 onChanged: vm.isProcessing ? null : vm.setAutoMergeTinyTail,
                 contentPadding: EdgeInsets.zero,
                 dense: true,
-                title: const Text('Auto-merge tiny trailing part'),
+                title: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Flexible(
+                      child: Text('Auto-merge tiny trailing part'),
+                    ),
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message:
+                          'Lossless splitting cuts on keyframes, which can occasionally leave a short few-second file at the end.\nWhen enabled, Hettat merges that leftover automatically into the last part.',
+                      child: Icon(
+                        Icons.help_outline_rounded,
+                        size: 15,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
                 subtitle: const Text(
-                  'Absorb short keyframe leftovers into the last part',
+                  'Keyframe cuts can leave a short few-second leftover clip; merges it into the last part',
                 ),
               ),
             ],

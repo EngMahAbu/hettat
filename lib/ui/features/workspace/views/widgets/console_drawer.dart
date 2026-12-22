@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hettat/core/utils/formatters.dart';
@@ -15,6 +17,10 @@ class ConsoleDrawer extends StatefulWidget {
 
 class _ConsoleDrawerState extends State<ConsoleDrawer> {
   final ScrollController _scrollController = ScrollController();
+  double _height = 230.0;
+  bool _isResizing = false;
+
+  static const double _minHeight = 120.0;
 
   @override
   void dispose() {
@@ -74,29 +80,70 @@ class _ConsoleDrawerState extends State<ConsoleDrawer> {
   Widget build(BuildContext context) {
     final vm = widget.viewModel;
     final logs = vm.logs;
+    final maxHeight =
+        math.max(240.0, MediaQuery.sizeOf(context).height * 0.65);
+    final effectiveHeight = _height.clamp(_minHeight, maxHeight);
 
     return AnimatedSize(
-      duration: const Duration(milliseconds: 200),
+      duration: _isResizing
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
       child: !vm.isConsoleOpen
           ? const SizedBox.shrink()
           : Container(
-              height: 230,
+              height: effectiveHeight,
               decoration: BoxDecoration(
                 color: const Color(0xFF090E1A),
                 border: Border(
                   top: BorderSide(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .outlineVariant
-                        .withValues(alpha: 0.4),
+                    color: _isResizing
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context)
+                            .colorScheme
+                            .outlineVariant
+                            .withValues(alpha: 0.4),
                   ),
                 ),
               ),
               child: Column(
                 children: [
+                  // Draggable resize handle
+                  MouseRegion(
+                    cursor: SystemMouseCursors.resizeRow,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragStart: (_) =>
+                          setState(() => _isResizing = true),
+                      onVerticalDragEnd: (_) =>
+                          setState(() => _isResizing = false),
+                      onVerticalDragCancel: () =>
+                          setState(() => _isResizing = false),
+                      onVerticalDragUpdate: (details) {
+                        setState(() {
+                          _height = (_height - details.delta.dy)
+                              .clamp(_minHeight, maxHeight);
+                        });
+                      },
+                      child: Container(
+                        height: 8,
+                        color: const Color(0xFF111827),
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 40,
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: _isResizing
+                                ? Theme.of(context).colorScheme.primary
+                                : const Color(0xFF475569),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   Container(
-                    height: 36,
+                    height: 34,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     color: const Color(0xFF111827),
                     child: Row(
