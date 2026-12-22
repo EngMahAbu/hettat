@@ -1,5 +1,6 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:hettat/core/platform/window_theme_sync.dart';
 import 'package:hettat/core/utils/formatters.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
 import 'package:hettat/data/services/ffmpeg_service.dart';
@@ -132,6 +133,7 @@ class HettatViewModel extends ChangeNotifier {
   }
 
   Future<void> init() async {
+    WindowThemeSync.setDarkTheme(_themeMode == ThemeMode.dark);
     _addLog(LogLevel.info, 'Checking local ffmpeg & ffprobe availability...');
     _toolAvailability = await _repository.checkTools();
     if (_toolAvailability!.isReady) {
@@ -151,6 +153,7 @@ class HettatViewModel extends ChangeNotifier {
   void toggleTheme() {
     _themeMode =
         _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+    WindowThemeSync.setDarkTheme(_themeMode == ThemeMode.dark);
     notifyListeners();
   }
 
