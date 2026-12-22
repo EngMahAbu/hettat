@@ -33,15 +33,19 @@ class _FileListPanelState extends State<FileListPanel> {
               children: [
                 Icon(Icons.video_library_rounded, size: 20, color: scheme.primary),
                 const SizedBox(width: 8),
-                Text(
-                  vm.mode == WorkflowMode.splitOnly
-                      ? 'Input Recording'
-                      : 'Input Recordings (in order)',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    vm.mode == WorkflowMode.splitOnly
+                        ? 'Input Recording'
+                        : 'Input Recordings (in order)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 if (files.isNotEmpty)
                   TextButton.icon(
                     onPressed: vm.isProcessing ? null : vm.clearFiles,

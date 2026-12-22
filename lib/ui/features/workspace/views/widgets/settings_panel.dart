@@ -48,13 +48,17 @@ class _SettingsPanelState extends State<SettingsPanel> {
               children: [
                 Icon(Icons.tune_rounded, size: 20, color: scheme.primary),
                 const SizedBox(width: 8),
-                Text(
-                  'Settings & Export',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    'Settings & Export',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
