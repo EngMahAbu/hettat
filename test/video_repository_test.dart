@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hettat/core/telemetry/sentry_config.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
 import 'package:hettat/data/services/ffmpeg_service.dart';
 import 'package:hettat/domain/models/console_log_entry.dart';
@@ -10,6 +11,23 @@ import 'package:hettat/domain/models/workflow_mode.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  group('SentryConfig privacy scrubber', () {
+    test('redacts Linux, macOS, and Windows usernames from paths', () {
+      expect(
+        SentryConfig.scrubPersonalPaths(
+          'Failed reading /home/mahabu/Documents/Zoom/lecture.mp4',
+        ),
+        'Failed reading /home/<redacted>/Documents/Zoom/lecture.mp4',
+      );
+      expect(
+        SentryConfig.scrubPersonalPaths(
+          r'Failed reading C:\Users\Mentor\Videos\part1.mp4',
+        ),
+        r'Failed reading C:\Users\<redacted>\Videos\part1.mp4',
+      );
+    });
+  });
+
   group('FfmpegService error & log parsing', () {
     test('does not misclassify FFmpeg build configuration -Werror as error', () {
       const configLine =

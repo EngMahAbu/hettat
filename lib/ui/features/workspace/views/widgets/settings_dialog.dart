@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hettat/core/platform/url_opener.dart';
 import 'package:hettat/ui/features/workspace/view_models/hettat_view_model.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
 class SettingsDialog extends StatelessWidget {
   const SettingsDialog({super.key, required this.viewModel});
@@ -61,7 +62,9 @@ class SettingsDialog extends StatelessWidget {
                                   ? Icons.check_circle_rounded
                                   : Icons.error_rounded,
                               size: 18,
-                              color: isReady ? Colors.greenAccent : scheme.error,
+                              color: isReady
+                                  ? Colors.greenAccent
+                                  : scheme.error,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -216,6 +219,37 @@ class SettingsDialog extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Automatic crash reporting (Sentry)',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Sends anonymous crash traces with local usernames redacted to help fix bugs faster.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Switch.adaptive(
+                        value: viewModel.crashReportingEnabled,
+                        onChanged: viewModel.setCrashReportingEnabled,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   Text(
                     'Export a Markdown bug report with your OS info, FFmpeg version, active settings, and console logs.',
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -279,6 +313,25 @@ class SettingsDialog extends StatelessWidget {
                         icon: const Icon(Icons.save_alt_rounded, size: 17),
                         label: const Text('Save (.md)'),
                       ),
+                      if (viewModel.crashReportingEnabled)
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await Sentry.captureException(
+                              StateError('Hettat Sentry verification test'),
+                            );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Sent test event to Sentry — check your Sentry Issues dashboard',
+                                ),
+                                duration: Duration(seconds: 3),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.science_outlined, size: 17),
+                          label: const Text('Verify Sentry'),
+                        ),
                     ],
                   ),
                 ],

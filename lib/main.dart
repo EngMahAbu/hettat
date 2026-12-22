@@ -1,19 +1,33 @@
 import 'package:flutter/material.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
+import 'core/telemetry/sentry_config.dart';
 import 'data/repositories/video_repository.dart';
 import 'data/services/ffmpeg_service.dart';
 import 'ui/core/theme/app_theme.dart';
 import 'ui/features/workspace/view_models/hettat_view_model.dart';
 import 'ui/features/workspace/views/hettat_home_view.dart';
 
-void main() {
-  WidgetsFlutterBinding.ensureInitialized();
+Future<void> main() async {
+  SentryWidgetsFlutterBinding.ensureInitialized();
 
   final ffmpegService = FfmpegService();
   final videoRepository = VideoRepository(ffmpegService: ffmpegService);
   final viewModel = HettatViewModel(repository: videoRepository)..init();
 
-  runApp(HettatApp(viewModel: viewModel));
+  await SentryFlutter.init(
+    (options) {
+      options.dsn = SentryConfig.dsn;
+      options.sendDefaultPii = false;
+      options.tracesSampleRate = 0.2;
+      options.beforeSend = SentryConfig.beforeSend;
+    },
+    appRunner: () => runApp(
+      SentryWidget(
+        child: HettatApp(viewModel: viewModel),
+      ),
+    ),
+  );
 }
 
 class HettatApp extends StatelessWidget {

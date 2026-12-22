@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:hettat/core/platform/native_file_picker.dart';
 import 'package:hettat/core/platform/window_theme_sync.dart';
+import 'package:hettat/core/telemetry/sentry_config.dart';
 import 'package:hettat/core/utils/diagnostic_report.dart';
 import 'package:hettat/core/utils/formatters.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
@@ -70,6 +71,8 @@ class HettatViewModel extends ChangeNotifier {
 
   bool _autoMergeTinyTail = true;
   bool get autoMergeTinyTail => _autoMergeTinyTail;
+
+  bool get crashReportingEnabled => SentryConfig.crashReportingEnabled;
 
   // Execution state
   bool _isProcessing = false;
@@ -424,6 +427,11 @@ class HettatViewModel extends ChangeNotifier {
   void setAutoMergeTinyTail(bool value) {
     if (_isProcessing) return;
     _autoMergeTinyTail = value;
+    notifyListeners();
+  }
+
+  void setCrashReportingEnabled(bool value) {
+    SentryConfig.crashReportingEnabled = value;
     notifyListeners();
   }
 
