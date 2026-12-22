@@ -4,6 +4,7 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 import 'core/telemetry/sentry_config.dart';
 import 'data/repositories/video_repository.dart';
 import 'data/services/ffmpeg_service.dart';
+import 'data/services/preferences_service.dart';
 import 'ui/core/theme/app_theme.dart';
 import 'ui/features/workspace/view_models/hettat_view_model.dart';
 import 'ui/features/workspace/views/hettat_home_view.dart';
@@ -12,8 +13,15 @@ Future<void> main() async {
   SentryWidgetsFlutterBinding.ensureInitialized();
 
   final ffmpegService = FfmpegService();
+  final preferencesService = PreferencesService();
   final videoRepository = VideoRepository(ffmpegService: ffmpegService);
-  final viewModel = HettatViewModel(repository: videoRepository)..init();
+  final viewModel = HettatViewModel(
+    repository: videoRepository,
+    preferencesService: preferencesService,
+  );
+  // Load saved preferences before Sentry initializes so opt-out takes effect immediately.
+  await viewModel.loadPreferences();
+  viewModel.init();
 
   await SentryFlutter.init(
     (options) {

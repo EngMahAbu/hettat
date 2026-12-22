@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -8,17 +10,24 @@ import 'package:hettat/core/utils/diagnostic_report.dart';
 import 'package:hettat/core/utils/formatters.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
 import 'package:hettat/data/services/ffmpeg_service.dart';
+import 'package:hettat/data/services/preferences_service.dart';
 import 'package:hettat/domain/models/console_log_entry.dart';
 import 'package:hettat/domain/models/processing_result.dart';
+import 'package:hettat/domain/models/user_preferences.dart';
 import 'package:hettat/domain/models/video_file.dart';
 import 'package:hettat/domain/models/workflow_mode.dart';
 import 'package:path/path.dart' as p;
 
 /// Main ViewModel managing Hettat's workflow state, settings, execution, and console logs.
 class HettatViewModel extends ChangeNotifier {
-  HettatViewModel({required this._repository});
+  HettatViewModel({
+    required this._repository,
+    this._preferencesService,
+  });
 
   final VideoRepository _repository;
+  final PreferencesService? _preferencesService;
+  bool _preferencesLoaded = false;
 
   // Tool status
   ToolAvailability? _toolAvailability;
@@ -163,7 +172,50 @@ class HettatViewModel extends ChangeNotifier {
     return null;
   }
 
+  /// Loads persisted user preferences once and applies them to runtime state.
+  Future<void> loadPreferences() async {
+    final service = _preferencesService;
+    if (service == null || _preferencesLoaded) return;
+    _preferencesLoaded = true;
+
+    final prefs = await service.load();
+    _themeMode = prefs.themeMode;
+    _splitStrategy = prefs.splitStrategy;
+    _partCount = prefs.partCount;
+    _maxDurationMinutes = prefs.maxDurationMinutes;
+    _autoMergeTinyTail = prefs.autoMergeTinyTail;
+    _keepMergedFile = prefs.keepMergedFile;
+    _consoleWordWrap = prefs.consoleWordWrap;
+    SentryConfig.crashReportingEnabled = prefs.crashReportingEnabled;
+
+    if (prefs.lastOutputDirectory != null &&
+        await Directory(prefs.lastOutputDirectory!).exists()) {
+      _outputDirectory = prefs.lastOutputDirectory;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _persistPreferences() async {
+    final service = _preferencesService;
+    if (service == null) return;
+    await service.save(
+      UserPreferences(
+        themeMode: _themeMode,
+        splitStrategy: _splitStrategy,
+        partCount: _partCount,
+        maxDurationMinutes: _maxDurationMinutes,
+        autoMergeTinyTail: _autoMergeTinyTail,
+        keepMergedFile: _keepMergedFile,
+        crashReportingEnabled: SentryConfig.crashReportingEnabled,
+        consoleWordWrap: _consoleWordWrap,
+        lastOutputDirectory: _outputDirectory,
+      ),
+    );
+  }
+
   Future<void> init() async {
+    await loadPreferences();
+
     WindowThemeSync.listenSystemThemeChanges((isDark) {
       if (_systemIsDark == isDark) return;
       _systemIsDark = isDark;
@@ -208,6 +260,7 @@ class HettatViewModel extends ChangeNotifier {
       }
     }
     await WindowThemeSync.setDarkTheme(effectiveIsDark);
+    unawaited(_persistPreferences());
     notifyListeners();
   }
 
@@ -227,6 +280,7 @@ class HettatViewModel extends ChangeNotifier {
 
   void toggleConsoleWordWrap() {
     _consoleWordWrap = !_consoleWordWrap;
+    unawaited(_persistPreferences());
     notifyListeners();
   }
 
@@ -379,18 +433,21 @@ class HettatViewModel extends ChangeNotifier {
   void setSplitStrategy(SplitStrategy strategy) {
     if (_isProcessing) return;
     _splitStrategy = strategy;
+    unawaited(_persistPreferences());
     notifyListeners();
   }
 
   void setPartCount(int count) {
     if (_isProcessing) return;
     _partCount = count.clamp(1, 99);
+    unawaited(_persistPreferences());
     notifyListeners();
   }
 
   void setMaxDurationMinutes(int minutes) {
     if (_isProcessing) return;
     _maxDurationMinutes = minutes.clamp(1, 600);
+    unawaited(_persistPreferences());
     notifyListeners();
   }
 
@@ -398,6 +455,7 @@ class HettatViewModel extends ChangeNotifier {
     final rec = splitPlan.recommendedBalancedCount;
     if (rec != null) {
       _partCount = rec;
+      unawaited(_persistPreferences());
       notifyListeners();
     }
   }
@@ -414,6 +472,7 @@ class HettatViewModel extends ChangeNotifier {
     );
     if (dir != null && dir.isNotEmpty) {
       _outputDirectory = dir;
+      unawaited(_persistPreferences());
       notifyListeners();
     }
   }
@@ -421,17 +480,20 @@ class HettatViewModel extends ChangeNotifier {
   void setKeepMergedFile(bool value) {
     if (_isProcessing) return;
     _keepMergedFile = value;
+    unawaited(_persistPreferences());
     notifyListeners();
   }
 
   void setAutoMergeTinyTail(bool value) {
     if (_isProcessing) return;
     _autoMergeTinyTail = value;
+    unawaited(_persistPreferences());
     notifyListeners();
   }
 
   void setCrashReportingEnabled(bool value) {
     SentryConfig.crashReportingEnabled = value;
+    unawaited(_persistPreferences());
     notifyListeners();
   }
 
