@@ -11,8 +11,7 @@ import '../services/ffmpeg_service.dart';
 
 /// Repository coordinating FFmpeg operations, compatibility checks, and split planning.
 class VideoRepository {
-  VideoRepository({required FfmpegService ffmpegService})
-      : _ffmpegService = ffmpegService;
+  VideoRepository({required this._ffmpegService});
 
   final FfmpegService _ffmpegService;
 
