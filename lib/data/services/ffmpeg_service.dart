@@ -413,6 +413,43 @@ class FfmpegService {
     _activeProcess?.kill(ProcessSignal.sigterm);
   }
 
+  /// Returns available free bytes on the filesystem containing [directoryPath],
+  /// or `null` if it cannot be determined.
+  Future<int?> getAvailableDiskSpaceBytes(String directoryPath) async {
+    try {
+      var target = Directory(directoryPath);
+      while (!await target.exists()) {
+        final parent = target.parent;
+        if (parent.path == target.path) break;
+        target = parent;
+      }
+
+      if (Platform.isLinux) {
+        final res = await Process.run('df', ['-B1', '-P', target.path]);
+        if (res.exitCode != 0) return null;
+        final lines = LineSplitter.split(res.stdout.toString()).toList();
+        if (lines.length < 2) return null;
+        final cols = lines[1].trim().split(RegExp(r'\s+'));
+        if (cols.length >= 4) {
+          return int.tryParse(cols[3]);
+        }
+      } else if (Platform.isWindows) {
+        final root = p.rootPrefix(target.path);
+        final drive = root.isNotEmpty ? root[0] : 'C';
+        final res = await Process.run(
+          'powershell',
+          ['-NoProfile', '-Command', "(Get-PSDrive -Name '$drive').Free"],
+        );
+        if (res.exitCode == 0) {
+          return int.tryParse(res.stdout.toString().trim());
+        }
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
   /// Opens [directoryPath] in the OS file manager.
   Future<void> openDirectory(String directoryPath) async {
     if (Platform.isLinux) {

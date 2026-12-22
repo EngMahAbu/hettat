@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -159,6 +160,20 @@ class VideoRepository {
     return ratio < 0.15 && last.duration.inSeconds < 180;
   }
 
+  /// Estimates required free bytes for the selected workflow (+ 50 MB buffer).
+  static int estimateRequiredSpaceBytes({
+    required WorkflowMode mode,
+    required List<VideoFile> inputFiles,
+  }) {
+    final totalInputBytes =
+        inputFiles.fold(0, (sum, f) => sum + f.fileSizeBytes);
+    const safetyBufferBytes = 50 * 1024 * 1024; // 50 MB
+    final needsBothMergedAndParts =
+        mode == WorkflowMode.mergeAndSplit && inputFiles.length > 1;
+    final multiplier = needsBothMergedAndParts ? 2.1 : 1.05;
+    return (totalInputBytes * multiplier).round() + safetyBufferBytes;
+  }
+
   /// Executes the chosen Hettat workflow end-to-end.
   Future<ProcessingResult> executeWorkflow({
     required WorkflowMode mode,
@@ -175,6 +190,20 @@ class VideoRepository {
   }) async {
     if (inputFiles.isEmpty) {
       throw const FfmpegException('No input video files selected.');
+    }
+
+    // Pre-flight free disk space check so users never wait only to hit ENOSPC.
+    final requiredBytes = estimateRequiredSpaceBytes(
+      mode: mode,
+      inputFiles: inputFiles,
+    );
+    final availableBytes =
+        await _ffmpegService.getAvailableDiskSpaceBytes(outputDirectory);
+    if (availableBytes != null && availableBytes < requiredBytes) {
+      final msg =
+          'Not enough free disk space in "$outputDirectory". Needs ~${Formatters.fileSize(requiredBytes)}, but only ${Formatters.fileSize(availableBytes)} is available. Free up space or choose another output folder.';
+      onLog(LogLevel.error, msg);
+      throw FfmpegException(msg);
     }
 
     final outDir = Directory(outputDirectory);
@@ -362,12 +391,15 @@ class VideoRepository {
       );
     } finally {
       if (temporaryMergedPath != null) {
-        try {
-          final tmp = File(temporaryMergedPath);
-          if (await tmp.exists()) {
-            await tmp.delete();
-          }
-        } catch (_) {}
+        final pathToDelete = temporaryMergedPath;
+        unawaited(() async {
+          try {
+            final tmp = File(pathToDelete);
+            if (await tmp.exists()) {
+              await tmp.delete();
+            }
+          } catch (_) {}
+        }());
       }
     }
   }
