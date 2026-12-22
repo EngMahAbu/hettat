@@ -133,17 +133,6 @@ class HettatHomeView extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     IconButton(
-                      tooltip: viewModel.themeMode == ThemeMode.dark
-                          ? 'Switch to light theme'
-                          : 'Switch to dark theme',
-                      onPressed: viewModel.toggleTheme,
-                      icon: Icon(
-                        viewModel.themeMode == ThemeMode.dark
-                            ? Icons.light_mode_outlined
-                            : Icons.dark_mode_outlined,
-                      ),
-                    ),
-                    IconButton(
                       tooltip: 'Settings',
                       onPressed: () {
                         showDialog<void>(

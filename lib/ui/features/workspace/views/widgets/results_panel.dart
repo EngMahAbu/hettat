@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hettat/core/utils/formatters.dart';
 import 'package:hettat/ui/features/workspace/view_models/hettat_view_model.dart';
 
@@ -42,13 +43,36 @@ class ResultsPanel extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(error, style: theme.textTheme.bodySmall),
                     const SizedBox(height: 8),
-                    TextButton.icon(
-                      onPressed: viewModel.openConsole,
-                      icon: const Icon(Icons.terminal_rounded, size: 16),
-                      label: const Text('Inspect Console Log'),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        TextButton.icon(
+                          onPressed: viewModel.openConsole,
+                          icon: const Icon(Icons.terminal_rounded, size: 16),
+                          label: const Text('Inspect Console Log'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () {
+                            final report = viewModel.buildDiagnosticReport();
+                            Clipboard.setData(ClipboardData(text: report));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Bug report copied to clipboard'),
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.bug_report_outlined, size: 16),
+                          label: const Text('Copy Bug Report'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

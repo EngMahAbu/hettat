@@ -278,46 +278,85 @@ class _SettingsPanelState extends State<SettingsPanel> {
               ],
             ),
 
-            // Optional toggles
+            // Optional toggles (clean rows without full-row hover highlight)
             if (vm.mode == WorkflowMode.mergeAndSplit &&
                 vm.inputFiles.length > 1) ...[
-              const SizedBox(height: 10),
-              SwitchListTile.adaptive(
-                value: vm.keepMergedFile,
-                onChanged: vm.isProcessing ? null : vm.setKeepMergedFile,
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: const Text('Keep merged full video'),
-                subtitle: Text('Also save ${_previewPrefix}_full.mp4'),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Keep merged full video',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        Text(
+                          'Also save ${_previewPrefix}_full.mp4',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Switch.adaptive(
+                    value: vm.keepMergedFile,
+                    onChanged: vm.isProcessing ? null : vm.setKeepMergedFile,
+                  ),
+                ],
               ),
             ],
             if (showSplitOptions) ...[
-              SwitchListTile.adaptive(
-                value: vm.autoMergeTinyTail,
-                onChanged: vm.isProcessing ? null : vm.setAutoMergeTinyTail,
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Flexible(
-                      child: Text('Auto-merge tiny trailing part'),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Auto-merge tiny trailing part',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Tooltip(
+                              message:
+                                  'Lossless splitting cuts on keyframes, which can occasionally leave a short few-second file at the end.\nWhen enabled, Hettat merges that leftover automatically into the last part.',
+                              child: Icon(
+                                Icons.help_outline_rounded,
+                                size: 15,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          'Keyframe cuts can leave a short few-second leftover clip; merges it into the last part',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    Tooltip(
-                      message:
-                          'Lossless splitting cuts on keyframes, which can occasionally leave a short few-second file at the end.\nWhen enabled, Hettat merges that leftover automatically into the last part.',
-                      child: Icon(
-                        Icons.help_outline_rounded,
-                        size: 15,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-                subtitle: const Text(
-                  'Keyframe cuts can leave a short few-second leftover clip; merges it into the last part',
-                ),
+                  ),
+                  const SizedBox(width: 8),
+                  Switch.adaptive(
+                    value: vm.autoMergeTinyTail,
+                    onChanged: vm.isProcessing ? null : vm.setAutoMergeTinyTail,
+                  ),
+                ],
               ),
             ],
 

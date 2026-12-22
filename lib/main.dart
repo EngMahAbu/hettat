@@ -31,7 +31,8 @@ class HettatApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
-          themeMode: viewModel.themeMode,
+          themeMode:
+              viewModel.effectiveIsDark ? ThemeMode.dark : ThemeMode.light,
           home: HettatHomeView(viewModel: viewModel),
         );
       },

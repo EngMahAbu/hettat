@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hettat/ui/features/workspace/view_models/hettat_view_model.dart';
 
 class SettingsDialog extends StatelessWidget {
@@ -25,148 +26,238 @@ class SettingsDialog extends StatelessWidget {
             ],
           ),
           content: SizedBox(
-            width: 480,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // FFmpeg Engine Section
-                Text(
-                  'FFmpeg Engine',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainer.withValues(alpha: 0.65),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: scheme.outlineVariant.withValues(alpha: 0.35),
+            width: 500,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // FFmpeg Engine Section
+                  Text(
+                    'FFmpeg Engine',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            isReady
-                                ? Icons.check_circle_rounded
-                                : Icons.error_rounded,
-                            size: 18,
-                            color: isReady ? Colors.greenAccent : scheme.error,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainer.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
                               isReady
-                                  ? 'FFmpeg & FFprobe Ready'
-                                  : 'FFmpeg or FFprobe Missing',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
+                                  ? Icons.check_circle_rounded
+                                  : Icons.error_rounded,
+                              size: 18,
+                              color: isReady ? Colors.greenAccent : scheme.error,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isReady
+                                    ? 'FFmpeg & FFprobe Ready'
+                                    : 'FFmpeg or FFprobe Missing',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
-                          ),
-                          TextButton.icon(
-                            onPressed: viewModel.init,
-                            icon: const Icon(Icons.refresh_rounded, size: 16),
-                            label: const Text('Re-check'),
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
+                            TextButton.icon(
+                              onPressed: viewModel.init,
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: const Text('Re-check'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (tools?.ffmpegVersion != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            tools!.ffmpegVersion!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
                             ),
                           ),
                         ],
+                        if (tools?.ffmpegPath != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'ffmpeg: ${tools!.ffmpegPath}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontFamily: 'monospace',
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        if (tools?.ffprobePath != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            'ffprobe: ${tools!.ffprobePath}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontFamily: 'monospace',
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        if (!isReady && tools?.errorMessage != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            tools!.errorMessage!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.error,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // Appearance Section (System / Light / Dark)
+                  Text(
+                    'Appearance',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SegmentedButton<ThemeMode>(
+                    segments: const [
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.system,
+                        label: Text('System'),
+                        icon: Icon(Icons.brightness_auto_outlined, size: 17),
                       ),
-                      if (tools?.ffmpegVersion != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          tools!.ffmpegVersion!,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.light,
+                        label: Text('Light'),
+                        icon: Icon(Icons.light_mode_outlined, size: 17),
+                      ),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.dark,
+                        label: Text('Dark'),
+                        icon: Icon(Icons.dark_mode_outlined, size: 17),
+                      ),
+                    ],
+                    selected: {viewModel.themeMode},
+                    onSelectionChanged: (set) =>
+                        viewModel.setThemeMode(set.first),
+                    showSelectedIcon: false,
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // Splitting Defaults Section (clean row without hover highlight)
+                  Text(
+                    'Splitting Defaults',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Auto-merge tiny trailing part',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Lossless splitting cuts on keyframes, which can occasionally leave a short few-second file at the end. Keep this on to merge it back into the last part automatically.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                      if (tools?.ffmpegPath != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'ffmpeg: ${tools!.ffmpegPath}',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontFamily: 'monospace',
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                      if (tools?.ffprobePath != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          'ffprobe: ${tools!.ffprobePath}',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontFamily: 'monospace',
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                      if (!isReady && tools?.errorMessage != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          tools!.errorMessage!,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.error,
-                          ),
-                        ),
-                      ],
+                      ),
+                      const SizedBox(width: 12),
+                      Switch.adaptive(
+                        value: viewModel.autoMergeTinyTail,
+                        onChanged: viewModel.isProcessing
+                            ? null
+                            : viewModel.setAutoMergeTinyTail,
+                      ),
                     ],
                   ),
-                ),
 
-                const SizedBox(height: 18),
+                  const SizedBox(height: 18),
 
-                // Appearance Section
-                Text(
-                  'Appearance',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w600,
+                  // Bug Report & Diagnostics Section
+                  Text(
+                    'Troubleshooting',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Dark Mode'),
-                  subtitle: const Text(
-                    'Syncs app theme and native Linux window title bar',
+                  const SizedBox(height: 8),
+                  Text(
+                    'Export a Markdown bug report with your OS info, FFmpeg version, active settings, and console logs.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
-                  value: viewModel.themeMode == ThemeMode.dark,
-                  onChanged: (_) => viewModel.toggleTheme(),
-                ),
-
-                const SizedBox(height: 12),
-
-                // Splitting Defaults Section
-                Text(
-                  'Splitting Defaults',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w600,
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          final report = viewModel.buildDiagnosticReport();
+                          Clipboard.setData(ClipboardData(text: report));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Bug report copied to clipboard'),
+                              duration: Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.bug_report_outlined, size: 17),
+                        label: const Text('Copy Bug Report'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final path = await viewModel.saveDiagnosticReport();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Saved bug report to $path'),
+                              duration: const Duration(seconds: 3),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.save_alt_rounded, size: 17),
+                        label: const Text('Save Report (.md)'),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 6),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Auto-merge tiny trailing part'),
-                  subtitle: const Text(
-                    'Lossless splitting cuts on keyframes, which can occasionally leave a short few-second file at the end. Keep this on to merge it back into the last part automatically.',
-                  ),
-                  value: viewModel.autoMergeTinyTail,
-                  onChanged: viewModel.isProcessing
-                      ? null
-                      : viewModel.setAutoMergeTinyTail,
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           actions: [

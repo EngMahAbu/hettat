@@ -1,6 +1,9 @@
-import 'package:file_selector/file_selector.dart';
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
+import 'package:hettat/core/platform/native_file_picker.dart';
 import 'package:hettat/core/platform/window_theme_sync.dart';
+import 'package:hettat/core/utils/diagnostic_report.dart';
 import 'package:hettat/core/utils/formatters.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
 import 'package:hettat/data/services/ffmpeg_service.dart';
@@ -78,12 +81,27 @@ class HettatViewModel extends ChangeNotifier {
   bool _isConsoleOpen = false;
   bool get isConsoleOpen => _isConsoleOpen;
 
+  bool _consoleWordWrap = false;
+  bool get consoleWordWrap => _consoleWordWrap;
+
   int _unreadIssuesCount = 0;
   int get unreadIssuesCount => _unreadIssuesCount;
 
-  // Theme
-  ThemeMode _themeMode = ThemeMode.dark;
+  // Theme (defaults to System to match OS)
+  ThemeMode _themeMode = ThemeMode.system;
   ThemeMode get themeMode => _themeMode;
+
+  bool _systemIsDark = true;
+  bool get effectiveIsDark {
+    switch (_themeMode) {
+      case ThemeMode.dark:
+        return true;
+      case ThemeMode.light:
+        return false;
+      case ThemeMode.system:
+        return _systemIsDark;
+    }
+  }
 
   Duration get totalInputDuration =>
       _inputFiles.fold(Duration.zero, (sum, f) => sum + f.duration);
@@ -133,7 +151,15 @@ class HettatViewModel extends ChangeNotifier {
   }
 
   Future<void> init() async {
-    WindowThemeSync.setDarkTheme(_themeMode == ThemeMode.dark);
+    final sysDark = await WindowThemeSync.getSystemDarkMode();
+    if (sysDark != null) {
+      _systemIsDark = sysDark;
+    } else {
+      _systemIsDark =
+          PlatformDispatcher.instance.platformBrightness == Brightness.dark;
+    }
+    await WindowThemeSync.setDarkTheme(effectiveIsDark);
+
     _addLog(LogLevel.info, 'Checking local ffmpeg & ffprobe availability...');
     _toolAvailability = await _repository.checkTools();
     if (_toolAvailability!.isReady) {
@@ -150,10 +176,16 @@ class HettatViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggleTheme() {
-    _themeMode =
-        _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-    WindowThemeSync.setDarkTheme(_themeMode == ThemeMode.dark);
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (_themeMode == mode) return;
+    _themeMode = mode;
+    if (mode == ThemeMode.system) {
+      final sysDark = await WindowThemeSync.getSystemDarkMode();
+      if (sysDark != null) {
+        _systemIsDark = sysDark;
+      }
+    }
+    await WindowThemeSync.setDarkTheme(effectiveIsDark);
     notifyListeners();
   }
 
@@ -163,6 +195,40 @@ class HettatViewModel extends ChangeNotifier {
       _unreadIssuesCount = 0;
     }
     notifyListeners();
+  }
+
+  void closeConsole() {
+    if (!_isConsoleOpen) return;
+    _isConsoleOpen = false;
+    notifyListeners();
+  }
+
+  void toggleConsoleWordWrap() {
+    _consoleWordWrap = !_consoleWordWrap;
+    notifyListeners();
+  }
+
+  String buildDiagnosticReport() {
+    return DiagnosticReport.buildMarkdown(
+      toolAvailability: _toolAvailability,
+      mode: _mode,
+      splitStrategy: _splitStrategy,
+      partCount: _partCount,
+      maxDurationMinutes: _maxDurationMinutes,
+      inputFiles: _inputFiles,
+      errorMessage: _errorMessage,
+      logs: _logs,
+    );
+  }
+
+  Future<String> saveDiagnosticReport() async {
+    final report = buildDiagnosticReport();
+    final savedPath = await DiagnosticReport.saveToFile(
+      report,
+      preferredDirectory: _outputDirectory,
+    );
+    _addLog(LogLevel.info, 'Saved diagnostic report to $savedPath');
+    return savedPath;
   }
 
   void openConsole() {
@@ -190,21 +256,10 @@ class HettatViewModel extends ChangeNotifier {
 
   Future<void> pickFiles() async {
     if (_isProcessing) return;
-    const typeGroup = XTypeGroup(
-      label: 'Videos',
-      extensions: ['mp4', 'mkv', 'mov', 'm4v'],
-    );
-
-    if (_mode == WorkflowMode.splitOnly) {
-      final file = await openFile(acceptedTypeGroups: [typeGroup]);
-      if (file != null) {
-        await addFilePaths([file.path], replaceExisting: true);
-      }
-    } else {
-      final files = await openFiles(acceptedTypeGroups: [typeGroup]);
-      if (files.isNotEmpty) {
-        await addFilePaths(files.map((f) => f.path).toList());
-      }
+    final multiple = _mode != WorkflowMode.splitOnly;
+    final paths = await NativeFilePicker.pickVideoFiles(multiple: multiple);
+    if (paths.isNotEmpty) {
+      await addFilePaths(paths, replaceExisting: !multiple);
     }
   }
 
@@ -326,9 +381,8 @@ class HettatViewModel extends ChangeNotifier {
 
   Future<void> pickOutputDirectory() async {
     if (_isProcessing) return;
-    final dir = await getDirectoryPath(
+    final dir = await NativeFilePicker.pickDirectory(
       initialDirectory: _outputDirectory,
-      confirmButtonText: 'Select Output Folder',
     );
     if (dir != null && dir.isNotEmpty) {
       _outputDirectory = dir;
