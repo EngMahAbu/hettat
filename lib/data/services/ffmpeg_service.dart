@@ -1,0 +1,523 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import '../../domain/models/console_log_entry.dart';
+import '../../domain/models/processing_result.dart';
+import '../../domain/models/video_file.dart';
+
+typedef LogCallback = void Function(LogLevel level, String message);
+typedef ProgressCallback = void Function(double progress);
+
+/// Exception thrown when a user cancels an active FFmpeg operation.
+class OperationCancelledException implements Exception {
+  const OperationCancelledException();
+
+  @override
+  String toString() => 'Operation cancelled by user.';
+}
+
+/// Exception thrown when FFmpeg/FFprobe fails.
+class FfmpegException implements Exception {
+  const FfmpegException(this.message, {this.exitCode});
+
+  final String message;
+  final int? exitCode;
+
+  @override
+  String toString() =>
+      exitCode != null ? '$message (exit code $exitCode)' : message;
+}
+
+/// Stateless-style service wrapping local `ffmpeg` and `ffprobe` processes.
+class FfmpegService {
+  Process? _activeProcess;
+  bool _isCancelled = false;
+
+  String? _cachedFfmpegPath;
+  String? _cachedFfprobePath;
+
+  /// Resolves a binary by checking alongside the app executable first
+  /// (useful for bundled Windows distributions), then falling back to PATH.
+  String resolveBinary(String baseName) {
+    final exeName = Platform.isWindows ? '$baseName.exe' : baseName;
+    try {
+      final appDir = p.dirname(Platform.resolvedExecutable);
+      final bundledCandidates = [
+        p.join(appDir, exeName),
+        p.join(appDir, 'bin', exeName),
+      ];
+      for (final candidate in bundledCandidates) {
+        if (File(candidate).existsSync()) {
+          return candidate;
+        }
+      }
+    } catch (_) {
+      // Fall back to PATH lookup.
+    }
+    return exeName;
+  }
+
+  /// Checks whether both `ffmpeg` and `ffprobe` are runnable.
+  Future<ToolAvailability> checkAvailability() async {
+    final ffmpegBin = resolveBinary('ffmpeg');
+    final ffprobeBin = resolveBinary('ffprobe');
+
+    bool ffmpegOk = false;
+    bool ffprobeOk = false;
+    String? versionLine;
+    final errors = <String>[];
+
+    try {
+      final res = await Process.run(ffmpegBin, ['-version']);
+      if (res.exitCode == 0) {
+        ffmpegOk = true;
+        _cachedFfmpegPath = ffmpegBin;
+        final lines = LineSplitter.split(res.stdout.toString()).toList();
+        if (lines.isNotEmpty) {
+          versionLine = lines.first.trim();
+        }
+      } else {
+        errors.add('ffmpeg exited with code ${res.exitCode}');
+      }
+    } catch (e) {
+      errors.add('ffmpeg not found on PATH or next to app ($e)');
+    }
+
+    try {
+      final res = await Process.run(ffprobeBin, ['-version']);
+      if (res.exitCode == 0) {
+        ffprobeOk = true;
+        _cachedFfprobePath = ffprobeBin;
+      } else {
+        errors.add('ffprobe exited with code ${res.exitCode}');
+      }
+    } catch (e) {
+      errors.add('ffprobe not found on PATH or next to app ($e)');
+    }
+
+    return ToolAvailability(
+      ffmpegAvailable: ffmpegOk,
+      ffprobeAvailable: ffprobeOk,
+      ffmpegPath: ffmpegOk ? ffmpegBin : null,
+      ffprobePath: ffprobeOk ? ffprobeBin : null,
+      ffmpegVersion: versionLine,
+      errorMessage: errors.isEmpty ? null : errors.join('\n'),
+    );
+  }
+
+  /// Probes a video file using `ffprobe` and extracts duration, size, and streams.
+  Future<VideoFile> probeVideo(String filePath) async {
+    final file = File(filePath);
+    if (!await file.exists()) {
+      throw FfmpegException('File not found: $filePath');
+    }
+
+    final ffprobeBin = _cachedFfprobePath ?? resolveBinary('ffprobe');
+    final result = await Process.run(
+      ffprobeBin,
+      [
+        '-v',
+        'quiet',
+        '-print_format',
+        'json',
+        '-show_format',
+        '-show_streams',
+        filePath,
+      ],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
+
+    if (result.exitCode != 0) {
+      throw FfmpegException(
+        'Failed to inspect "${p.basename(filePath)}": ${result.stderr}',
+        exitCode: result.exitCode,
+      );
+    }
+
+    final decoded = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+    final format = decoded['format'] as Map<String, dynamic>? ?? {};
+    final streams = (decoded['streams'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+
+    final durationSeconds =
+        double.tryParse(format['duration']?.toString() ?? '') ?? 0.0;
+    final fileSize =
+        int.tryParse(format['size']?.toString() ?? '') ?? await file.length();
+
+    String? videoCodec;
+    String? audioCodec;
+    int? width;
+    int? height;
+    double? frameRate;
+    int? audioSampleRate;
+    int? audioChannels;
+
+    for (final stream in streams) {
+      final codecType = stream['codec_type'] as String?;
+      if (codecType == 'video' && videoCodec == null) {
+        videoCodec = stream['codec_name'] as String?;
+        width = (stream['width'] as num?)?.toInt();
+        height = (stream['height'] as num?)?.toInt();
+        frameRate = _parseFrameRate(
+          stream['avg_frame_rate'] as String? ??
+              stream['r_frame_rate'] as String?,
+        );
+      } else if (codecType == 'audio' && audioCodec == null) {
+        audioCodec = stream['codec_name'] as String?;
+        audioSampleRate = int.tryParse(stream['sample_rate']?.toString() ?? '');
+        audioChannels = (stream['channels'] as num?)?.toInt();
+      }
+    }
+
+    return VideoFile(
+      path: filePath,
+      fileSizeBytes: fileSize,
+      duration: Duration(microseconds: (durationSeconds * 1000000).round()),
+      videoCodec: videoCodec,
+      audioCodec: audioCodec,
+      width: width,
+      height: height,
+      frameRate: frameRate,
+      audioSampleRate: audioSampleRate,
+      audioChannels: audioChannels,
+    );
+  }
+
+  /// Builds UTF-8 FFmpeg concat demuxer content with proper single-quote escaping.
+  static String buildConcatListContent(
+    List<String> filePaths, {
+    bool isWindows = false,
+  }) {
+    final buffer = StringBuffer();
+    for (final rawPath in filePaths) {
+      final normalized = isWindows ? rawPath.replaceAll(r'\', '/') : rawPath;
+      final escaped = normalized.replaceAll("'", r"'\''");
+      buffer.writeln("file '$escaped'");
+    }
+    return buffer.toString();
+  }
+
+  /// Formats a command for human-readable logging in the console drawer.
+  static String formatCommandForLog(String binary, List<String> args) {
+    final quoted = args.map((arg) {
+      if (arg.contains(' ') || arg.contains("'") || arg.contains('"')) {
+        return '"${arg.replaceAll('"', r'\"')}"';
+      }
+      return arg;
+    }).join(' ');
+    return '$binary $quoted';
+  }
+
+  /// Losslessly merges [inputPaths] into [outputPath] using FFmpeg concat demuxer
+  /// with timestamp regeneration (`-fflags +genpts`) and `+faststart`.
+  Future<void> mergeVideos({
+    required List<String> inputPaths,
+    required String outputPath,
+    required Duration expectedTotalDuration,
+    required LogCallback onLog,
+    required ProgressCallback onProgress,
+  }) async {
+    _isCancelled = false;
+    final ffmpegBin = _cachedFfmpegPath ?? resolveBinary('ffmpeg');
+    final tempDir = await Directory.systemTemp.createTemp('hettat_merge_');
+    final listFile = File(p.join(tempDir.path, 'concat_list.txt'));
+
+    final outDir = p.dirname(outputPath);
+    final tempOutputPath = p.join(
+      outDir,
+      '.hettat_tmp_merge_${DateTime.now().millisecondsSinceEpoch}.mp4',
+    );
+
+    try {
+      final listContent = buildConcatListContent(
+        inputPaths,
+        isWindows: Platform.isWindows,
+      );
+      await listFile.writeAsString(listContent, encoding: utf8);
+
+      final args = [
+        '-y',
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        listFile.path,
+        '-c',
+        'copy',
+        '-fflags',
+        '+genpts',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        tempOutputPath,
+      ];
+
+      onLog(LogLevel.command, formatCommandForLog(ffmpegBin, args));
+
+      await _runFfmpegWithProgress(
+        binary: ffmpegBin,
+        args: args,
+        totalDuration: expectedTotalDuration,
+        onLog: onLog,
+        onProgress: onProgress,
+      );
+
+      final targetFile = File(outputPath);
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      await File(tempOutputPath).rename(outputPath);
+      onProgress(1.0);
+    } catch (e) {
+      await _safeDeleteFile(tempOutputPath);
+      rethrow;
+    } finally {
+      await _safeDeleteDir(tempDir);
+    }
+  }
+
+  /// Losslessly splits [inputPath] into segments of [segmentDurationSeconds].
+  /// Returns the list of generated file paths sorted in playback order.
+  Future<List<String>> splitVideo({
+    required String inputPath,
+    required String outputDirectory,
+    required String filePrefix,
+    required double segmentDurationSeconds,
+    required Duration totalDuration,
+    required LogCallback onLog,
+    required ProgressCallback onProgress,
+  }) async {
+    _isCancelled = false;
+    final ffmpegBin = _cachedFfmpegPath ?? resolveBinary('ffmpeg');
+    final stagingDir = Directory(
+      p.join(
+        outputDirectory,
+        '.hettat_split_${DateTime.now().millisecondsSinceEpoch}',
+      ),
+    );
+    await stagingDir.create(recursive: true);
+
+    try {
+      final sanitizedPrefix = _sanitizePrefix(filePrefix);
+      final pattern = p.join(stagingDir.path, '${sanitizedPrefix}_part_%02d.mp4');
+      final segTimeStr = segmentDurationSeconds.toStringAsFixed(3);
+
+      final args = [
+        '-y',
+        '-i',
+        inputPath,
+        '-c',
+        'copy',
+        '-map',
+        '0',
+        '-f',
+        'segment',
+        '-segment_time',
+        segTimeStr,
+        '-segment_start_number',
+        '1',
+        '-reset_timestamps',
+        '1',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        pattern,
+      ];
+
+      onLog(LogLevel.command, formatCommandForLog(ffmpegBin, args));
+
+      await _runFfmpegWithProgress(
+        binary: ffmpegBin,
+        args: args,
+        totalDuration: totalDuration,
+        onLog: onLog,
+        onProgress: onProgress,
+      );
+
+      final stagedFiles = await stagingDir
+          .list()
+          .where((e) => e is File && e.path.toLowerCase().endsWith('.mp4'))
+          .cast<File>()
+          .toList();
+      stagedFiles.sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+
+      if (stagedFiles.isEmpty) {
+        throw const FfmpegException('FFmpeg produced no split output files.');
+      }
+
+      final finalPaths = <String>[];
+      for (final staged in stagedFiles) {
+        final destPath = p.join(outputDirectory, p.basename(staged.path));
+        final destFile = File(destPath);
+        if (await destFile.exists()) {
+          await destFile.delete();
+        }
+        await staged.rename(destPath);
+        finalPaths.add(destPath);
+      }
+
+      onProgress(1.0);
+      return finalPaths;
+    } finally {
+      await _safeDeleteDir(stagingDir);
+    }
+  }
+
+  /// Merges a tiny trailing segment [tailPath] into [previousPath] losslessly,
+  /// replacing [previousPath] and deleting [tailPath].
+  Future<void> mergeTailIntoPrevious({
+    required String previousPath,
+    required String tailPath,
+    required Duration combinedDuration,
+    required LogCallback onLog,
+    required ProgressCallback onProgress,
+  }) async {
+    final dir = p.dirname(previousPath);
+    final tempMerged = p.join(
+      dir,
+      '.hettat_tail_merge_${DateTime.now().millisecondsSinceEpoch}.mp4',
+    );
+
+    try {
+      await mergeVideos(
+        inputPaths: [previousPath, tailPath],
+        outputPath: tempMerged,
+        expectedTotalDuration: combinedDuration,
+        onLog: onLog,
+        onProgress: onProgress,
+      );
+
+      await _safeDeleteFile(previousPath);
+      await File(tempMerged).rename(previousPath);
+      await _safeDeleteFile(tailPath);
+    } catch (e) {
+      await _safeDeleteFile(tempMerged);
+      rethrow;
+    }
+  }
+
+  /// Cancels any currently running FFmpeg process.
+  void cancel() {
+    _isCancelled = true;
+    _activeProcess?.kill(ProcessSignal.sigterm);
+  }
+
+  /// Opens [directoryPath] in the OS file manager.
+  Future<void> openDirectory(String directoryPath) async {
+    if (Platform.isLinux) {
+      await Process.start('xdg-open', [directoryPath]);
+    } else if (Platform.isWindows) {
+      await Process.start('explorer', [directoryPath]);
+    } else if (Platform.isMacOS) {
+      await Process.start('open', [directoryPath]);
+    }
+  }
+
+  Future<void> _runFfmpegWithProgress({
+    required String binary,
+    required List<String> args,
+    required Duration totalDuration,
+    required LogCallback onLog,
+    required ProgressCallback onProgress,
+  }) async {
+    final process = await Process.start(binary, args);
+    _activeProcess = process;
+
+    final totalUs = totalDuration.inMicroseconds;
+    final stderrLines = <String>[];
+
+    final stdoutDone = process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      if (totalUs > 0 && line.startsWith('out_time_us=')) {
+        final raw = line.substring('out_time_us='.length).trim();
+        final us = int.tryParse(raw);
+        if (us != null && us >= 0) {
+          onProgress((us / totalUs).clamp(0.0, 0.99));
+        }
+      }
+    }).asFuture<void>();
+
+    final stderrDone = process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) return;
+      stderrLines.add(trimmed);
+      final lower = trimmed.toLowerCase();
+      final level = lower.contains('error')
+          ? LogLevel.error
+          : lower.contains('warning') || lower.contains('non-monotonous')
+              ? LogLevel.warning
+              : LogLevel.output;
+      onLog(level, trimmed);
+    }).asFuture<void>();
+
+    final exitCode = await process.exitCode;
+    await Future.wait([stdoutDone, stderrDone]);
+    _activeProcess = null;
+
+    if (_isCancelled) {
+      throw const OperationCancelledException();
+    }
+
+    if (exitCode != 0) {
+      final tailError = stderrLines.isNotEmpty
+          ? stderrLines.reversed.take(3).toList().reversed.join(' | ')
+          : 'Unknown FFmpeg error';
+      throw FfmpegException(tailError, exitCode: exitCode);
+    }
+  }
+
+  static double? _parseFrameRate(String? raw) {
+    if (raw == null || raw.isEmpty || raw == '0/0') return null;
+    if (raw.contains('/')) {
+      final parts = raw.split('/');
+      if (parts.length == 2) {
+        final num = double.tryParse(parts[0]);
+        final den = double.tryParse(parts[1]);
+        if (num != null && den != null && den != 0) {
+          return num / den;
+        }
+      }
+      return null;
+    }
+    return double.tryParse(raw);
+  }
+
+  static String _sanitizePrefix(String prefix) {
+    final cleaned = prefix
+        .trim()
+        .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')
+        .replaceAll(RegExp(r'\s+'), '_');
+    return cleaned.isEmpty ? 'lecture' : cleaned;
+  }
+
+  static Future<void> _safeDeleteFile(String path) async {
+    try {
+      final f = File(path);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> _safeDeleteDir(Directory dir) async {
+    try {
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+    } catch (_) {}
+  }
+}
