@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hettat/core/platform/url_opener.dart';
 import 'package:hettat/ui/features/workspace/view_models/hettat_view_model.dart';
 
 class SettingsDialog extends StatelessWidget {
@@ -226,6 +227,30 @@ class SettingsDialog extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      FilledButton.tonalIcon(
+                        onPressed: () async {
+                          final report = viewModel.buildDiagnosticReport();
+                          await Clipboard.setData(ClipboardData(text: report));
+                          final url = UrlOpener.buildGitHubIssueUrl(
+                            title: viewModel.errorMessage != null
+                                ? 'Bug: ${viewModel.errorMessage!.split('\n').first}'
+                                : 'Bug report',
+                            body: report,
+                          );
+                          await UrlOpener.openUrl(url);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Opened GitHub Issues (full report also copied to clipboard)',
+                              ),
+                              duration: Duration(seconds: 3),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                        label: const Text('Report on GitHub'),
+                      ),
                       OutlinedButton.icon(
                         onPressed: () {
                           final report = viewModel.buildDiagnosticReport();
@@ -238,7 +263,7 @@ class SettingsDialog extends StatelessWidget {
                           );
                         },
                         icon: const Icon(Icons.bug_report_outlined, size: 17),
-                        label: const Text('Copy Bug Report'),
+                        label: const Text('Copy Report'),
                       ),
                       OutlinedButton.icon(
                         onPressed: () async {
@@ -252,7 +277,7 @@ class SettingsDialog extends StatelessWidget {
                           );
                         },
                         icon: const Icon(Icons.save_alt_rounded, size: 17),
-                        label: const Text('Save Report (.md)'),
+                        label: const Text('Save (.md)'),
                       ),
                     ],
                   ),

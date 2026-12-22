@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hettat/core/platform/url_opener.dart';
 import 'package:hettat/core/utils/formatters.dart';
 import 'package:hettat/ui/features/workspace/view_models/hettat_view_model.dart';
 
@@ -56,18 +57,28 @@ class ResultsPanel extends StatelessWidget {
                           ),
                         ),
                         TextButton.icon(
-                          onPressed: () {
+                          onPressed: () async {
                             final report = viewModel.buildDiagnosticReport();
-                            Clipboard.setData(ClipboardData(text: report));
+                            await Clipboard.setData(
+                              ClipboardData(text: report),
+                            );
+                            final url = UrlOpener.buildGitHubIssueUrl(
+                              title: 'Bug: ${error.split('\n').first}',
+                              body: report,
+                            );
+                            await UrlOpener.openUrl(url);
+                            if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text('Bug report copied to clipboard'),
-                                duration: Duration(seconds: 2),
+                                content: Text(
+                                  'Opened GitHub Issues (full report copied to clipboard)',
+                                ),
+                                duration: Duration(seconds: 3),
                               ),
                             );
                           },
                           icon: const Icon(Icons.bug_report_outlined, size: 16),
-                          label: const Text('Copy Bug Report'),
+                          label: const Text('Report on GitHub'),
                           style: TextButton.styleFrom(
                             visualDensity: VisualDensity.compact,
                           ),

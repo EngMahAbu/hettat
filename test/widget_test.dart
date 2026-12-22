@@ -47,6 +47,7 @@ void main() {
     expect(find.text('System'), findsOneWidget);
     expect(find.text('Light'), findsOneWidget);
     expect(find.text('Dark'), findsOneWidget);
-    expect(find.text('Copy Bug Report'), findsOneWidget);
+    expect(find.text('Report on GitHub'), findsOneWidget);
+    expect(find.text('Copy Report'), findsOneWidget);
   });
 }
