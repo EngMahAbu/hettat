@@ -30,6 +30,19 @@ class HettatViewModel extends ChangeNotifier {
   final List<VideoFile> _inputFiles = [];
   List<VideoFile> get inputFiles => List.unmodifiable(_inputFiles);
 
+  int _selectedSplitIndex = 0;
+  int get selectedSplitIndex => _inputFiles.isEmpty
+      ? 0
+      : _selectedSplitIndex.clamp(0, _inputFiles.length - 1);
+
+  List<VideoFile> get activeFiles {
+    if (_inputFiles.isEmpty) return const [];
+    if (_mode == WorkflowMode.splitOnly) {
+      return [_inputFiles[selectedSplitIndex]];
+    }
+    return List.unmodifiable(_inputFiles);
+  }
+
   bool _isProbing = false;
   bool get isProbing => _isProbing;
 
@@ -104,10 +117,10 @@ class HettatViewModel extends ChangeNotifier {
   }
 
   Duration get totalInputDuration =>
-      _inputFiles.fold(Duration.zero, (sum, f) => sum + f.duration);
+      activeFiles.fold(Duration.zero, (sum, f) => sum + f.duration);
 
   int get totalInputSizeBytes =>
-      _inputFiles.fold(0, (sum, f) => sum + f.fileSizeBytes);
+      activeFiles.fold(0, (sum, f) => sum + f.fileSizeBytes);
 
   SplitPlan get splitPlan => _repository.calculateSplitPlan(
         totalDuration: totalInputDuration,
@@ -125,7 +138,7 @@ class HettatViewModel extends ChangeNotifier {
       case WorkflowMode.mergeOnly:
         return _inputFiles.length >= 2;
       case WorkflowMode.splitOnly:
-        return _inputFiles.length == 1;
+        return _inputFiles.isNotEmpty;
       case WorkflowMode.mergeAndSplit:
         return _inputFiles.isNotEmpty;
     }
@@ -141,9 +154,6 @@ class HettatViewModel extends ChangeNotifier {
     if (_mode == WorkflowMode.mergeOnly && _inputFiles.length < 2) {
       return 'Merge Only requires at least 2 videos';
     }
-    if (_mode == WorkflowMode.splitOnly && _inputFiles.length > 1) {
-      return 'Split Only works on 1 video (switch to Merge & Split for multiple)';
-    }
     if (_outputDirectory == null || _outputDirectory!.isEmpty) {
       return 'Choose an output folder';
     }
@@ -151,6 +161,15 @@ class HettatViewModel extends ChangeNotifier {
   }
 
   Future<void> init() async {
+    WindowThemeSync.listenSystemThemeChanges((isDark) {
+      if (_systemIsDark == isDark) return;
+      _systemIsDark = isDark;
+      if (_themeMode == ThemeMode.system) {
+        WindowThemeSync.setDarkTheme(effectiveIsDark);
+        notifyListeners();
+      }
+    });
+
     final sysDark = await WindowThemeSync.getSystemDarkMode();
     if (sysDark != null) {
       _systemIsDark = sysDark;
@@ -247,10 +266,12 @@ class HettatViewModel extends ChangeNotifier {
     if (_mode == newMode || _isProcessing) return;
     _mode = newMode;
     _errorMessage = null;
-    if (_mode == WorkflowMode.splitOnly && _inputFiles.length > 1) {
-      _inputFiles.removeRange(1, _inputFiles.length);
-      _recheckCompatibility();
-    }
+    notifyListeners();
+  }
+
+  void selectSplitFile(int index) {
+    if (_isProcessing || index < 0 || index >= _inputFiles.length) return;
+    _selectedSplitIndex = index;
     notifyListeners();
   }
 
@@ -311,6 +332,9 @@ class HettatViewModel extends ChangeNotifier {
   void removeFile(int index) {
     if (_isProcessing || index < 0 || index >= _inputFiles.length) return;
     _inputFiles.removeAt(index);
+    if (_selectedSplitIndex >= _inputFiles.length) {
+      _selectedSplitIndex = _inputFiles.isEmpty ? 0 : _inputFiles.length - 1;
+    }
     _recheckCompatibility();
     notifyListeners();
   }
@@ -318,6 +342,7 @@ class HettatViewModel extends ChangeNotifier {
   void clearFiles() {
     if (_isProcessing) return;
     _inputFiles.clear();
+    _selectedSplitIndex = 0;
     _compatibility = CompatibilityReport.compatible;
     _lastResult = null;
     _errorMessage = null;
@@ -415,7 +440,7 @@ class HettatViewModel extends ChangeNotifier {
     try {
       final result = await _repository.executeWorkflow(
         mode: _mode,
-        inputFiles: List.unmodifiable(_inputFiles),
+        inputFiles: activeFiles,
         outputDirectory: _outputDirectory!,
         outputPrefix: _outputPrefix.trim().isEmpty ? 'lecture' : _outputPrefix,
         splitStrategy: _splitStrategy,

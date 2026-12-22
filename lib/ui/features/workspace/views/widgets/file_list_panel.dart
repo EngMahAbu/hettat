@@ -122,6 +122,9 @@ class _FileListPanelState extends State<FileListPanel> {
     final slotTop = _padding + index * _slotExtent;
     final top = isDragged ? _dragTop : slotTop;
 
+    final isSplitSelected =
+        vm.mode == WorkflowMode.splitOnly && vm.selectedSplitIndex == index;
+
     final card = _VideoCard(
       file: file,
       index: index,
@@ -129,6 +132,8 @@ class _FileListPanelState extends State<FileListPanel> {
       mode: vm.mode,
       isProcessing: vm.isProcessing,
       isDragged: isDragged,
+      isSplitSelected: isSplitSelected,
+      onSelectForSplit: () => vm.selectSplitFile(index),
       onDragStart: () => _startDrag(index),
       onDragUpdate: (dy) => _updateDrag(dy, totalCount, clampBoundaryHeight),
       onDragEnd: _endDrag,
@@ -210,7 +215,8 @@ class _FileListPanelState extends State<FileListPanel> {
               ],
             ),
             const SizedBox(height: 12),
-            if (!vm.compatibility.isCompatible) ...[
+            if (vm.mode != WorkflowMode.splitOnly &&
+                !vm.compatibility.isCompatible) ...[
               Container(
                 padding: const EdgeInsets.all(12),
                 margin: const EdgeInsets.only(bottom: 12),
@@ -321,6 +327,8 @@ class _VideoCard extends StatelessWidget {
     required this.mode,
     required this.isProcessing,
     required this.isDragged,
+    required this.isSplitSelected,
+    required this.onSelectForSplit,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
@@ -335,6 +343,8 @@ class _VideoCard extends StatelessWidget {
   final WorkflowMode mode;
   final bool isProcessing;
   final bool isDragged;
+  final bool isSplitSelected;
+  final VoidCallback onSelectForSplit;
   final VoidCallback onDragStart;
   final ValueChanged<double> onDragUpdate;
   final VoidCallback onDragEnd;
@@ -346,20 +356,28 @@ class _VideoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final canReorder = !isProcessing && mode != WorkflowMode.splitOnly && totalCount > 1;
+    final canReorder =
+        !isProcessing && mode != WorkflowMode.splitOnly && totalCount > 1;
+    final isSplitMulti = mode == WorkflowMode.splitOnly && totalCount > 1;
 
-    return AnimatedContainer(
+    return GestureDetector(
+      onTap: isSplitMulti && !isProcessing ? onSelectForSplit : null,
+      child: AnimatedContainer(
       duration: const Duration(milliseconds: 140),
       decoration: BoxDecoration(
         color: isDragged
             ? scheme.surfaceContainerHigh
-            : scheme.surfaceContainerLow,
+            : (isSplitMulti && isSplitSelected)
+                ? scheme.primary.withValues(alpha: 0.10)
+                : scheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: isDragged
               ? scheme.primary.withValues(alpha: 0.9)
-              : scheme.outlineVariant.withValues(alpha: 0.35),
-          width: isDragged ? 1.5 : 1,
+              : (isSplitMulti && isSplitSelected)
+                  ? scheme.primary.withValues(alpha: 0.75)
+                  : scheme.outlineVariant.withValues(alpha: 0.35),
+          width: (isDragged || (isSplitMulti && isSplitSelected)) ? 1.5 : 1,
         ),
         boxShadow: isDragged
             ? [
@@ -377,11 +395,19 @@ class _VideoCard extends StatelessWidget {
           if (mode == WorkflowMode.splitOnly)
             CircleAvatar(
               radius: 16,
-              backgroundColor: scheme.primary.withValues(alpha: 0.15),
+              backgroundColor: isSplitSelected
+                  ? scheme.primary.withValues(alpha: 0.22)
+                  : scheme.surfaceContainerHigh,
               child: Icon(
-                Icons.movie_outlined,
+                isSplitMulti
+                    ? (isSplitSelected
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_unchecked_rounded)
+                    : Icons.movie_outlined,
                 size: 18,
-                color: scheme.primary,
+                color: isSplitSelected
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
               ),
             )
           else
@@ -465,7 +491,7 @@ class _VideoCard extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (totalCount > 1) ...[
+              if (mode != WorkflowMode.splitOnly && totalCount > 1) ...[
                 IconButton(
                   tooltip: 'Move up',
                   icon: const Icon(Icons.arrow_upward_rounded, size: 18),
@@ -487,6 +513,7 @@ class _VideoCard extends StatelessWidget {
           ),
         ],
       ),
+    ),
     );
   }
 }
