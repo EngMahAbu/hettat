@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hettat/core/platform/url_opener.dart';
 import 'package:hettat/ui/features/workspace/view_models/hettat_view_model.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 class SettingsDialog extends StatelessWidget {
   const SettingsDialog({super.key, required this.viewModel});
@@ -313,25 +312,6 @@ class SettingsDialog extends StatelessWidget {
                         icon: const Icon(Icons.save_alt_rounded, size: 17),
                         label: const Text('Save (.md)'),
                       ),
-                      if (viewModel.crashReportingEnabled)
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            await Sentry.captureException(
-                              StateError('Hettat Sentry verification test'),
-                            );
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Sent test event to Sentry — check your Sentry Issues dashboard',
-                                ),
-                                duration: Duration(seconds: 3),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.science_outlined, size: 17),
-                          label: const Text('Verify Sentry'),
-                        ),
                     ],
                   ),
                 ],
