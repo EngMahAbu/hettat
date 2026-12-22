@@ -3,12 +3,37 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
 import 'package:hettat/data/services/ffmpeg_service.dart';
+import 'package:hettat/domain/models/console_log_entry.dart';
 import 'package:hettat/domain/models/processing_result.dart';
 import 'package:hettat/domain/models/video_file.dart';
 import 'package:hettat/domain/models/workflow_mode.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  group('FfmpegService error & log parsing', () {
+    test('does not misclassify FFmpeg build configuration -Werror as error', () {
+      const configLine =
+          'configuration: --prefix=/usr --optflags="-Wall -Werror=format-security"';
+      expect(FfmpegService.classifyStderrLine(configLine), LogLevel.output);
+    });
+
+    test('extractFriendlyError detects disk space error even before stats lines',
+        () {
+      const stderrLines = [
+        '[vost#0:0/copy] Error submitting a packet to the muxer: No space left on device',
+        '[out#0/segment] Task finished with error code: -28 (No space left on device)',
+        '[out#0/segment] Error writing trailer: No space left on device',
+        '[out#0/segment] video:27849KiB audio:6008KiB muxing overhead: unknown',
+        'frame=15176 fps=5156 q=-1.0 Lsize=N/A time=00:10:07.12',
+        'Conversion failed!',
+      ];
+
+      final friendly = FfmpegService.extractFriendlyError(stderrLines, 228);
+      expect(friendly, contains('Not enough free disk space'));
+      expect(friendly, contains('No space left on device'));
+    });
+  });
+
   group('FfmpegService.buildConcatListContent', () {
     test('handles spaces, Arabic paths, and single quotes safely', () {
       final content = FfmpegService.buildConcatListContent([
