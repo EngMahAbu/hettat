@@ -2,8 +2,42 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
 import 'package:hettat/data/services/ffmpeg_service.dart';
+import 'package:hettat/domain/models/processing_result.dart';
+import 'package:hettat/domain/models/video_file.dart';
 import 'package:hettat/main.dart';
 import 'package:hettat/ui/features/workspace/view_models/hettat_view_model.dart';
+
+class _StubFfmpegService extends FfmpegService {
+  _StubFfmpegService({this.ready = true});
+
+  final bool ready;
+
+  @override
+  Future<ToolAvailability> checkAvailability() async {
+    return ToolAvailability(
+      ffmpegAvailable: ready,
+      ffprobeAvailable: ready,
+      ffmpegPath: ready ? '/usr/bin/ffmpeg' : null,
+      ffprobePath: ready ? '/usr/bin/ffprobe' : null,
+      ffmpegVersion: ready ? 'ffmpeg version 8.0' : null,
+      errorMessage: ready ? null : 'ffmpeg not found',
+    );
+  }
+
+  @override
+  Future<VideoFile> probeVideo(String filePath) async {
+    return VideoFile(
+      path: filePath,
+      fileSizeBytes: 10 * 1024 * 1024,
+      duration: const Duration(minutes: 30),
+      videoCodec: 'h264',
+      audioCodec: 'aac',
+      width: 1920,
+      height: 1080,
+      audioSampleRate: 48000,
+    );
+  }
+}
 
 void main() {
   testWidgets(
@@ -49,5 +83,68 @@ void main() {
     expect(find.text('Dark'), findsOneWidget);
     expect(find.text('Report on GitHub'), findsOneWidget);
     expect(find.text('Copy Report'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Input recording card reorders on the very first drag without selecting first',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final vm = HettatViewModel(
+      repository: VideoRepository(ffmpegService: _StubFfmpegService()),
+    );
+    await vm.addFilePaths(['/tmp/part_a.mp4', '/tmp/part_b.mp4']);
+
+    await tester.pumpWidget(HettatApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    expect(vm.inputFiles.map((f) => f.fileName).toList(), [
+      'part_a.mp4',
+      'part_b.mp4',
+    ]);
+
+    // Drag the first card's drag handle down by one slot height in a single gesture.
+    final firstHandle = find.byIcon(Icons.drag_indicator_rounded).first;
+    await tester.drag(firstHandle, const Offset(0, 90));
+    await tester.pumpAndSettle();
+
+    expect(vm.inputFiles.map((f) => f.fileName).toList(), [
+      'part_b.mp4',
+      'part_a.mp4',
+    ]);
+  });
+
+  testWidgets(
+      'Missing FFmpeg hides red banner, shows clickable chip that opens Download FFmpeg in Settings',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final vm = HettatViewModel(
+      repository: VideoRepository(
+        ffmpegService: _StubFfmpegService(ready: false),
+      ),
+    );
+    await vm.recheckTools();
+
+    await tester.pumpWidget(HettatApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    // Red banner removed
+    expect(
+      find.textContaining('ffmpeg / ffprobe were not found'),
+      findsNothing,
+    );
+
+    // Clicking the FFmpeg Missing chip opens Settings with Download FFmpeg CTA
+    expect(find.text('FFmpeg Missing'), findsOneWidget);
+    await tester.tap(find.text('FFmpeg Missing'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('FFmpeg or FFprobe Missing'), findsOneWidget);
+    expect(find.text('Download FFmpeg'), findsOneWidget);
   });
 }

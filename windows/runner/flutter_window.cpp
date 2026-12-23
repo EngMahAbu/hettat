@@ -1,6 +1,10 @@
 #include "flutter_window.h"
 
+#include <flutter/standard_method_codec.h>
+
+#include <cwchar>
 #include <optional>
+#include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -25,6 +29,30 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+
+  theme_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "hettat/window_theme",
+          &flutter::StandardMethodCodec::GetInstance());
+  theme_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() == "setDarkTheme") {
+          if (call.arguments() != nullptr) {
+            if (const auto* is_dark = std::get_if<bool>(call.arguments())) {
+              Win32Window::SetImmersiveDarkMode(GetHandle(), *is_dark);
+            }
+          }
+          result->Success();
+        } else if (call.method_name() == "getSystemDarkMode") {
+          result->Success(
+              flutter::EncodableValue(Win32Window::IsSystemDarkMode()));
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +68,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  theme_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -65,6 +94,26 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_SETTINGCHANGE:
+      if (lparam != 0 &&
+          std::wcscmp(reinterpret_cast<LPCWSTR>(lparam),
+                      L"ImmersiveColorSet") == 0) {
+        if (theme_channel_) {
+          theme_channel_->InvokeMethod(
+              "onSystemThemeChanged",
+              std::make_unique<flutter::EncodableValue>(
+                  Win32Window::IsSystemDarkMode()));
+        }
+      }
+      break;
+    case WM_DWMCOLORIZATIONCOLORCHANGED:
+      if (theme_channel_) {
+        theme_channel_->InvokeMethod(
+            "onSystemThemeChanged",
+            std::make_unique<flutter::EncodableValue>(
+                Win32Window::IsSystemDarkMode()));
+      }
+      return 0;
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

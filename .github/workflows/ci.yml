@@ -16,9 +16,12 @@ jobs:
   analyze-and-test:
     name: Analyze & Test
     runs-on: ubuntu-latest
+    # Skip redundant CI on master -> develop release/hotfix back-merge PRs.
+    # Job-level `if:` reports `skipped`, which satisfies required status checks.
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'develop' && github.head_ref == 'master') }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install FFmpeg (for repository tests)
         run: |
@@ -47,7 +50,7 @@ jobs:
     needs: analyze-and-test
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install Linux desktop build dependencies
         run: |
@@ -75,7 +78,7 @@ jobs:
         run: flutter build linux --release --no-tree-shake-icons
 
       - name: Upload Linux build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: hettat-linux-x64-ci
           path: build/linux/x64/release/bundle/
@@ -87,7 +90,7 @@ jobs:
     needs: analyze-and-test
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -103,7 +106,7 @@ jobs:
         run: flutter build windows --release --no-tree-shake-icons
 
       - name: Upload Windows build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: hettat-windows-x64-ci
           path: build/windows/x64/runner/Release/
