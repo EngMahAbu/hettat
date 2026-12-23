@@ -3,7 +3,7 @@
 ;   iscc /DMyAppVersion=1.0.0 /DSourceDir="build\windows\x64\runner\Release" /DOutputDir="." /DOutputBaseFilename="Hettat-Setup-v1.0.0" windows\packaging\hettat_installer.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.0"
 #endif
 
 #ifndef SourceDir

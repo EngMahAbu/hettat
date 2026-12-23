@@ -25,7 +25,7 @@ class DiagnosticReport {
       ..writeln('# Hettat Bug Report')
       ..writeln()
       ..writeln('## Environment')
-      ..writeln('- **App Version:** 1.0.0')
+      ..writeln('- **App Version:** 1.1.0')
       ..writeln(
         '- **OS:** ${Platform.operatingSystem} (${Platform.operatingSystemVersion})',
       )
