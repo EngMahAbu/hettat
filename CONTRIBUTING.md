@@ -95,6 +95,7 @@ git branch -d hotfix/<short-name>
 
 ## Recommended GitHub Settings
 
-If you protect branches in **Settings → Branches** on GitHub:
-- **`master`**: Require pull request before merging, block force pushes and deletion.
-- **`develop`**: Require pull request before merging (once CI is added, require checks to pass), block force pushes.
+If you protect branches in **Settings → Rules → Rulesets** on GitHub:
+- **`master`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`.
+- **`develop`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`.
+- **Optional (`BUNDLE_WINDOWS_FFMPEG`)**: In **Settings → Secrets and variables → Actions → Variables**, set `BUNDLE_WINDOWS_FFMPEG=true` if you want tagged Windows releases to automatically bundle `ffmpeg.exe` and `ffprobe.exe`.
