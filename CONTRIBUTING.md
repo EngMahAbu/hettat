@@ -95,6 +95,14 @@ git branch -d hotfix/<short-name>
 
 ## Recommended GitHub Settings
 
-If you protect branches in **Settings → Branches** on GitHub:
-- **`master`**: Require pull request before merging, block force pushes and deletion.
-- **`develop`**: Require pull request before merging (once CI is added, require checks to pass), block force pushes.
+If you protect branches in **Settings → Rules → Rulesets** on GitHub:
+- **`master`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`.
+- **`develop`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`.
+- **Release artifacts**: Pushing a `v*` tag automatically publishes:
+  - `hettat-linux-x64-<tag>.tar.gz`
+  - `hettat-windows-x64-<tag>.zip` (uses system FFmpeg)
+  - `hettat-windows-x64-with-ffmpeg-<tag>.zip` (bundles `ffmpeg.exe` and `ffprobe.exe`)
+
+### Future CI Tuning Ideas
+CI already skips docs-only changes (`paths-ignore: ['**.md']`). If running full Linux and Windows release builds on every code PR ever feels slow, consider:
+- **Limit full desktop builds to `master` PRs** — keep `Analyze & Test` on every PR to `develop` and `master`, and add `if: github.base_ref == 'master' || github.ref == 'refs/heads/master'` to `build-linux` and `build-windows` (if enabled, only require `Analyze & Test` in the `develop` ruleset).
