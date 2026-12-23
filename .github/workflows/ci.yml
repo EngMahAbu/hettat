@@ -16,6 +16,9 @@ jobs:
   analyze-and-test:
     name: Analyze & Test
     runs-on: ubuntu-latest
+    # Skip redundant CI on master -> develop release/hotfix back-merge PRs.
+    # Job-level `if:` reports `skipped`, which satisfies required status checks.
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'develop' && github.head_ref == 'master') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
