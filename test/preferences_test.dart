@@ -192,8 +192,8 @@ void main() {
       vm.setCrashReportingEnabled(false);
       vm.toggleConsoleWordWrap();
 
-      // Allow queued unawaited saves from the setters to flush.
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      // Wait for all queued saves triggered by the setters to flush.
+      await service.flush();
 
       final reloadedVm = HettatViewModel(
         repository: VideoRepository(ffmpegService: FfmpegService()),
