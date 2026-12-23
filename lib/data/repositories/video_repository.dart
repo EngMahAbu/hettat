@@ -8,15 +8,36 @@ import '../../domain/models/console_log_entry.dart';
 import '../../domain/models/processing_result.dart';
 import '../../domain/models/video_file.dart';
 import '../../domain/models/workflow_mode.dart';
+import '../services/ffmpeg_downloader.dart';
 import '../services/ffmpeg_service.dart';
 
 /// Repository coordinating FFmpeg operations, compatibility checks, and split planning.
 class VideoRepository {
-  VideoRepository({required this._ffmpegService});
+  VideoRepository({
+    required this._ffmpegService,
+    FfmpegDownloader? ffmpegDownloader,
+  }) : _ffmpegDownloader = ffmpegDownloader ?? FfmpegDownloader();
 
   final FfmpegService _ffmpegService;
+  final FfmpegDownloader _ffmpegDownloader;
 
   Future<ToolAvailability> checkTools() => _ffmpegService.checkAvailability();
+
+  Future<Directory> downloadFfmpeg({
+    required LogCallback onLog,
+    required DownloadProgressCallback onProgress,
+  }) =>
+      _ffmpegDownloader.downloadAndInstall(
+        onLog: onLog,
+        onProgress: onProgress,
+      );
+
+  PendingFfmpegDownload? inspectPendingFfmpegDownload() =>
+      _ffmpegDownloader.inspectPendingDownload();
+
+  void pauseFfmpegDownload() => _ffmpegDownloader.pause();
+
+  void cancelFfmpegDownload() => _ffmpegDownloader.cancel();
 
   Future<VideoFile> probeVideo(String filePath) =>
       _ffmpegService.probeVideo(filePath);

@@ -77,7 +77,9 @@ class SettingsDialog extends StatelessWidget {
                               ),
                             ),
                             TextButton.icon(
-                              onPressed: viewModel.init,
+                              onPressed: viewModel.isDownloadingFfmpeg
+                                  ? null
+                                  : viewModel.recheckTools,
                               icon: const Icon(Icons.refresh_rounded, size: 16),
                               label: const Text('Re-check'),
                               style: TextButton.styleFrom(
@@ -115,14 +117,112 @@ class SettingsDialog extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (!isReady && tools?.errorMessage != null) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            tools!.errorMessage!,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.error,
+                        if (!isReady) ...[
+                          if (viewModel.isDownloadingFfmpeg ||
+                              viewModel.isFfmpegDownloadPaused) ...[
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    viewModel.ffmpegDownloadStatus,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${(viewModel.ffmpegDownloadProgress * 100).round()}%',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.primary,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: LinearProgressIndicator(
+                                value: (viewModel.ffmpegDownloadProgress > 0 ||
+                                        viewModel.isFfmpegDownloadPaused)
+                                    ? viewModel.ffmpegDownloadProgress
+                                    : null,
+                                minHeight: 6,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                if (viewModel.isFfmpegDownloadPaused)
+                                  FilledButton.tonalIcon(
+                                    onPressed: viewModel.downloadFfmpeg,
+                                    icon: const Icon(
+                                      Icons.play_arrow_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Resume'),
+                                    style: FilledButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                  )
+                                else if (viewModel.ffmpegDownloadProgress < 0.80)
+                                  OutlinedButton.icon(
+                                    onPressed: viewModel.pauseFfmpegDownload,
+                                    icon: const Icon(
+                                      Icons.pause_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Pause'),
+                                    style: OutlinedButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                  ),
+                                const SizedBox(width: 8),
+                                TextButton.icon(
+                                  onPressed: viewModel.cancelFfmpegDownload,
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Cancel'),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: scheme.error,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ] else ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              'Hettat needs FFmpeg and FFprobe to merge and split videos losslessly. Click below to download and set them up automatically — no restart required.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            if (viewModel.ffmpegDownloadError != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                viewModel.ffmpegDownloadError!,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.error,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                            FilledButton.icon(
+                              onPressed: viewModel.downloadFfmpeg,
+                              icon: const Icon(
+                                Icons.download_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Download FFmpeg'),
+                            ),
+                          ],
                         ],
                       ],
                     ),

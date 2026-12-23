@@ -21,7 +21,6 @@ Future<void> main() async {
   );
   // Load saved preferences before Sentry initializes so opt-out takes effect immediately.
   await viewModel.loadPreferences();
-  viewModel.init();
 
   await SentryFlutter.init(
     (options) {
@@ -30,11 +29,18 @@ Future<void> main() async {
       options.tracesSampleRate = 0.2;
       options.beforeSend = SentryConfig.beforeSend;
     },
-    appRunner: () => runApp(
-      SentryWidget(
-        child: HettatApp(viewModel: viewModel),
-      ),
-    ),
+    appRunner: () {
+      runApp(
+        SentryWidget(
+          child: HettatApp(viewModel: viewModel),
+        ),
+      );
+      // Run after the first frame so native platform channels (e.g. Windows
+      // DWM & Linux GTK window_theme) are guaranteed to be registered.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        viewModel.init();
+      });
+    },
   );
 }
 
