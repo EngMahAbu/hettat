@@ -5,11 +5,6 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      bundle_ffmpeg:
-        description: 'Bundle ffmpeg.exe and ffprobe.exe in the Windows release zip'
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -116,8 +111,22 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release --no-tree-shake-icons
 
-      - name: Optionally bundle FFmpeg for Windows
-        if: ${{ inputs.bundle_ffmpeg == true || vars.BUNDLE_WINDOWS_FFMPEG == 'true' }}
+      - name: Determine release version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}"
+          if (-not $version.StartsWith("v")) {
+            $version = "dev-" + "${{ github.sha }}".Substring(0, 7)
+          }
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Package Windows zip (without FFmpeg)
+        shell: pwsh
+        run: |
+          $archive = "hettat-windows-x64-$env:RELEASE_VERSION.zip"
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath $archive -Force
+
+      - name: Download and bundle FFmpeg for Windows
         shell: pwsh
         run: |
           $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
@@ -132,22 +141,17 @@ jobs:
           Copy-Item (Join-Path $binDir "ffmpeg.exe") -Destination $destDir -Force
           Copy-Item (Join-Path $binDir "ffprobe.exe") -Destination $destDir -Force
 
-      - name: Package Windows zip
+      - name: Package Windows zip (with FFmpeg)
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}"
-          if (-not $version.StartsWith("v")) {
-            $version = "dev-" + "${{ github.sha }}".Substring(0, 7)
-          }
-          $archive = "hettat-windows-x64-$version.zip"
+          $archive = "hettat-windows-x64-with-ffmpeg-$env:RELEASE_VERSION.zip"
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath $archive -Force
-          "ARCHIVE_NAME=$archive" >> $env:GITHUB_ENV
 
-      - name: Upload Windows release artifact
+      - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: ${{ env.ARCHIVE_NAME }}
+          path: hettat-windows-x64-*.zip
           retention-days: 14
 
   publish-release:

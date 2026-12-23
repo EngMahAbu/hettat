@@ -98,9 +98,11 @@ git branch -d hotfix/<short-name>
 If you protect branches in **Settings → Rules → Rulesets** on GitHub:
 - **`master`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`.
 - **`develop`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`.
-- **Optional (`BUNDLE_WINDOWS_FFMPEG`)**: In **Settings → Secrets and variables → Actions → Variables**, set `BUNDLE_WINDOWS_FFMPEG=true` if you want tagged Windows releases to automatically bundle `ffmpeg.exe` and `ffprobe.exe`.
+- **Release artifacts**: Pushing a `v*` tag automatically publishes:
+  - `hettat-linux-x64-<tag>.tar.gz`
+  - `hettat-windows-x64-<tag>.zip` (uses system FFmpeg)
+  - `hettat-windows-x64-with-ffmpeg-<tag>.zip` (bundles `ffmpeg.exe` and `ffprobe.exe`)
 
 ### Future CI Tuning Ideas
-If running full Linux and Windows release builds on every PR ever feels slow, consider either tweak in `.github/workflows/ci.yml`:
-1. **Skip CI on docs-only changes** — add `paths-ignore: ['**.md']` under `push` and `pull_request` so edits to `README.md` / `CONTRIBUTING.md` don't trigger builds.
-2. **Limit full desktop builds to `master` PRs** — keep `Analyze & Test` on every PR to `develop` and `master`, and add `if: github.base_ref == 'master' || github.ref == 'refs/heads/master'` to `build-linux` and `build-windows` (if enabled, only require `Analyze & Test` in the `develop` ruleset).
+CI already skips docs-only changes (`paths-ignore: ['**.md']`). If running full Linux and Windows release builds on every code PR ever feels slow, consider:
+- **Limit full desktop builds to `master` PRs** — keep `Analyze & Test` on every PR to `develop` and `master`, and add `if: github.base_ref == 'master' || github.ref == 'refs/heads/master'` to `build-linux` and `build-windows` (if enabled, only require `Analyze & Test` in the `develop` ruleset).
