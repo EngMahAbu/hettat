@@ -71,6 +71,12 @@ class Win32Window {
   // Called when Destroy is called.
   virtual void OnDestroy();
 
+  // Returns true if Windows AppsUseLightTheme registry key is 0 (dark mode).
+  static bool IsSystemDarkMode();
+
+  // Applies dark or light immersive title bar styling via DWM.
+  static void SetImmersiveDarkMode(HWND const window, bool enable_dark_mode);
+
  private:
   friend class WindowClassRegistrar;
 

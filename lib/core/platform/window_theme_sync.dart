@@ -2,15 +2,17 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-/// Syncs the native Linux GTK3 header bar dark/light preference with Flutter's theme
-/// and listens for live GNOME system color-scheme changes.
+/// Syncs the native desktop window chrome (Linux GTK3 header bar, Windows DWM
+/// title bar) with Flutter's theme and listens for live OS color-scheme changes.
 class WindowThemeSync {
   WindowThemeSync._();
 
   static const _channel = MethodChannel('hettat/window_theme');
 
+  static bool get _isSupported => Platform.isLinux || Platform.isWindows;
+
   static void listenSystemThemeChanges(void Function(bool isDark) onChanged) {
-    if (!Platform.isLinux) return;
+    if (!_isSupported) return;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onSystemThemeChanged' && call.arguments is bool) {
         onChanged(call.arguments as bool);
@@ -19,7 +21,7 @@ class WindowThemeSync {
   }
 
   static Future<void> setDarkTheme(bool isDark) async {
-    if (!Platform.isLinux) return;
+    if (!_isSupported) return;
     try {
       await _channel.invokeMethod<void>('setDarkTheme', isDark);
     } on MissingPluginException {
@@ -30,7 +32,7 @@ class WindowThemeSync {
   }
 
   static Future<bool?> getSystemDarkMode() async {
-    if (!Platform.isLinux) return null;
+    if (!_isSupported) return null;
     try {
       return await _channel.invokeMethod<bool>('getSystemDarkMode');
     } on MissingPluginException {

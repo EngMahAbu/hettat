@@ -142,20 +142,11 @@ class _FileListPanelState extends State<FileListPanel> {
       onRemove: () => vm.removeFile(index),
     );
 
-    if (isDragged) {
-      return Positioned(
-        key: ValueKey(file.path),
-        top: top,
-        left: _padding,
-        right: _padding,
-        height: _cardHeight,
-        child: card,
-      );
-    }
-
+    // Always keep AnimatedPositioned so toggling isDragged never changes
+    // widget runtimeType and unmounts the active drag GestureDetector.
     return AnimatedPositioned(
       key: ValueKey(file.path),
-      duration: const Duration(milliseconds: 200),
+      duration: isDragged ? Duration.zero : const Duration(milliseconds: 200),
       curve: Curves.easeOutCubic,
       top: top,
       left: _padding,

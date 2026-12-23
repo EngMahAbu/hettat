@@ -39,63 +39,182 @@ class FfmpegService {
   String? _cachedFfmpegPath;
   String? _cachedFfprobePath;
 
+  /// Returns Hettat's per-user managed `bin` directory where the in-app
+  /// FFmpeg downloader installs `ffmpeg` and `ffprobe`.
+  static Directory? managedBinDirectory({Map<String, String>? env}) {
+    final environment = env ?? Platform.environment;
+    if (Platform.isWindows) {
+      final base = environment['APPDATA'] ?? environment['LOCALAPPDATA'];
+      if (base == null || base.isEmpty) return null;
+      return Directory(p.join(base, 'Hettat', 'bin'));
+    }
+    if (Platform.isMacOS) {
+      final home = environment['HOME'];
+      if (home == null || home.isEmpty) return null;
+      return Directory(
+        p.join(home, 'Library', 'Application Support', 'Hettat', 'bin'),
+      );
+    }
+    final xdgData = environment['XDG_DATA_HOME'];
+    if (xdgData != null && xdgData.isNotEmpty) {
+      return Directory(p.join(xdgData, 'hettat', 'bin'));
+    }
+    final home = environment['HOME'];
+    if (home == null || home.isEmpty) return null;
+    return Directory(p.join(home, '.local', 'share', 'hettat', 'bin'));
+  }
+
   /// Resolves a binary by checking alongside the app executable first
-  /// (useful for bundled Windows distributions), then falling back to PATH.
+  /// (bundled/installer builds), then Hettat's managed bin folder, then
+  /// common OS package-manager directories, then falling back to PATH.
   String resolveBinary(String baseName) {
     final exeName = Platform.isWindows ? '$baseName.exe' : baseName;
+    final candidates = <String>[];
+
     try {
       final appDir = p.dirname(Platform.resolvedExecutable);
-      final bundledCandidates = [
+      candidates.addAll([
         p.join(appDir, exeName),
         p.join(appDir, 'bin', exeName),
-      ];
-      for (final candidate in bundledCandidates) {
+      ]);
+    } catch (_) {
+      // Ignore executable lookup errors.
+    }
+
+    final managedDir = managedBinDirectory();
+    if (managedDir != null) {
+      candidates.add(p.join(managedDir.path, exeName));
+    }
+
+    final env = Platform.environment;
+    if (Platform.isWindows) {
+      final localAppData = env['LOCALAPPDATA'];
+      final userProfile = env['USERPROFILE'];
+      if (localAppData != null && localAppData.isNotEmpty) {
+        candidates.add(
+          p.join(localAppData, 'Microsoft', 'WinGet', 'Links', exeName),
+        );
+      }
+      if (userProfile != null && userProfile.isNotEmpty) {
+        candidates.add(p.join(userProfile, 'scoop', 'shims', exeName));
+      }
+      candidates.addAll([
+        p.join(r'C:\ProgramData\chocolatey\bin', exeName),
+        p.join(r'C:\ffmpeg\bin', exeName),
+      ]);
+    } else if (Platform.isMacOS) {
+      candidates.addAll([
+        p.join('/opt/homebrew/bin', exeName),
+        p.join('/usr/local/bin', exeName),
+      ]);
+    }
+
+    for (final candidate in candidates) {
+      if (File(candidate).existsSync()) {
+        return candidate;
+      }
+    }
+    return exeName;
+  }
+
+  /// On Windows, queries the live User + Machine PATH from the Registry so
+  /// newly installed tools (e.g. via `winget install ffmpeg`) are detected
+  /// immediately without restarting Hettat.
+  Future<String?> _findInLiveWindowsPath(String exeName) async {
+    if (!Platform.isWindows) return null;
+    try {
+      final res = await Process.run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          r"$p = [Environment]::GetEnvironmentVariable('Path','User') + ';' + "
+              r"[Environment]::GetEnvironmentVariable('Path','Machine'); "
+              r"[Environment]::ExpandEnvironmentVariables($p)",
+        ],
+      );
+      if (res.exitCode != 0) return null;
+      final rawPath = res.stdout.toString().trim();
+      if (rawPath.isEmpty) return null;
+      for (final entry in rawPath.split(';')) {
+        final dir = entry.trim().replaceAll('"', '');
+        if (dir.isEmpty) continue;
+        final candidate = p.join(dir, exeName);
         if (File(candidate).existsSync()) {
           return candidate;
         }
       }
     } catch (_) {
-      // Fall back to PATH lookup.
+      return null;
     }
-    return exeName;
+    return null;
   }
 
   /// Checks whether both `ffmpeg` and `ffprobe` are runnable.
   Future<ToolAvailability> checkAvailability() async {
-    final ffmpegBin = resolveBinary('ffmpeg');
-    final ffprobeBin = resolveBinary('ffprobe');
+    var ffmpegBin = resolveBinary('ffmpeg');
+    var ffprobeBin = resolveBinary('ffprobe');
 
     bool ffmpegOk = false;
     bool ffprobeOk = false;
     String? versionLine;
     final errors = <String>[];
 
-    try {
-      final res = await Process.run(ffmpegBin, ['-version']);
+    Future<bool> probeFfmpeg(String bin) async {
+      final res = await Process.run(bin, ['-version']);
       if (res.exitCode == 0) {
-        ffmpegOk = true;
-        _cachedFfmpegPath = ffmpegBin;
+        ffmpegBin = bin;
+        _cachedFfmpegPath = bin;
         final lines = LineSplitter.split(res.stdout.toString()).toList();
         if (lines.isNotEmpty) {
           versionLine = lines.first.trim();
         }
-      } else {
-        errors.add('ffmpeg exited with code ${res.exitCode}');
+        return true;
       }
-    } catch (e) {
-      errors.add('ffmpeg not found on PATH or next to app ($e)');
+      errors.add('ffmpeg exited with code ${res.exitCode}');
+      return false;
+    }
+
+    Future<bool> probeFfprobe(String bin) async {
+      final res = await Process.run(bin, ['-version']);
+      if (res.exitCode == 0) {
+        ffprobeBin = bin;
+        _cachedFfprobePath = bin;
+        return true;
+      }
+      errors.add('ffprobe exited with code ${res.exitCode}');
+      return false;
     }
 
     try {
-      final res = await Process.run(ffprobeBin, ['-version']);
-      if (res.exitCode == 0) {
-        ffprobeOk = true;
-        _cachedFfprobePath = ffprobeBin;
-      } else {
-        errors.add('ffprobe exited with code ${res.exitCode}');
-      }
+      ffmpegOk = await probeFfmpeg(ffmpegBin);
     } catch (e) {
-      errors.add('ffprobe not found on PATH or next to app ($e)');
+      final livePath = await _findInLiveWindowsPath('ffmpeg.exe');
+      if (livePath != null) {
+        try {
+          ffmpegOk = await probeFfmpeg(livePath);
+        } catch (e2) {
+          errors.add('ffmpeg not runnable at $livePath ($e2)');
+        }
+      } else {
+        errors.add('ffmpeg not found on PATH or next to app ($e)');
+      }
+    }
+
+    try {
+      ffprobeOk = await probeFfprobe(ffprobeBin);
+    } catch (e) {
+      final livePath = await _findInLiveWindowsPath('ffprobe.exe');
+      if (livePath != null) {
+        try {
+          ffprobeOk = await probeFfprobe(livePath);
+        } catch (e2) {
+          errors.add('ffprobe not runnable at $livePath ($e2)');
+        }
+      } else {
+        errors.add('ffprobe not found on PATH or next to app ($e)');
+      }
     }
 
     return ToolAvailability(

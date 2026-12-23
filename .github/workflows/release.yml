@@ -147,11 +147,33 @@ jobs:
           $archive = "hettat-windows-x64-with-ffmpeg-$env:RELEASE_VERSION.zip"
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath $archive -Force
 
+      - name: Build Windows Inno Setup installer (with FFmpeg)
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) {
+            $defaultPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultPath) {
+              $iscc = $defaultPath
+            } else {
+              choco install innosetup -y --no-progress
+              $iscc = $defaultPath
+            }
+          }
+          $cleanVer = $env:RELEASE_VERSION.TrimStart('v')
+          $sourceDir = (Resolve-Path "build\windows\x64\runner\Release").Path
+          $outDir = (Get-Location).Path
+          $baseName = "Hettat-Setup-$env:RELEASE_VERSION"
+          & $iscc "/DMyAppVersion=$cleanVer" "/DSourceDir=$sourceDir" "/DOutputDir=$outDir" "/DOutputBaseFilename=$baseName" "windows\packaging\hettat_installer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: hettat-windows-x64-*.zip
+          path: |
+            hettat-windows-x64-*.zip
+            Hettat-Setup-*.exe
           retention-days: 14
 
   publish-release:

@@ -81,32 +81,50 @@ class HettatHomeView extends StatelessWidget {
                     const SizedBox(width: 12),
                     if (tools != null && !tools.isReady) ...[
                       Tooltip(
-                        message: tools.errorMessage ?? 'FFmpeg missing',
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.error.withValues(alpha: 0.14),
+                        message:
+                            'FFmpeg not found — click to open Settings and install',
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
                             borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.error_rounded,
-                                size: 14,
-                                color: scheme.error,
+                            onTap: () {
+                              showDialog<void>(
+                                context: context,
+                                builder: (_) =>
+                                    SettingsDialog(viewModel: viewModel),
+                              );
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
                               ),
-                              const SizedBox(width: 6),
-                              Text(
-                                'FFmpeg Missing',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
+                              decoration: BoxDecoration(
+                                color: scheme.error.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: scheme.error.withValues(alpha: 0.35),
                                 ),
                               ),
-                            ],
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.error_rounded,
+                                    size: 14,
+                                    color: scheme.error,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'FFmpeg Missing',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: scheme.error,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -146,39 +164,13 @@ class HettatHomeView extends StatelessWidget {
                 ),
               ),
 
-              // Missing FFmpeg banner
-              if (tools != null && !tools.isReady)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 10,
-                  ),
-                  color: scheme.errorContainer,
-                  child: Row(
-                    children: [
-                      Icon(Icons.warning_rounded,
-                          color: scheme.onErrorContainer),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'ffmpeg / ffprobe were not found. Install FFmpeg and restart Hettat.',
-                          style: TextStyle(color: scheme.onErrorContainer),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: viewModel.init,
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-
               // Main responsive workspace
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final isWide = constraints.maxWidth >= 900;
+                    final hasResults = viewModel.lastResult != null ||
+                        viewModel.errorMessage != null;
                     if (isWide) {
                       return Padding(
                         padding: const EdgeInsets.all(20),
@@ -192,18 +184,29 @@ class HettatHomeView extends StatelessWidget {
                             const SizedBox(width: 20),
                             Expanded(
                               flex: 9,
-                              child: SingleChildScrollView(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    SettingsPanel(viewModel: viewModel),
-                                    if (viewModel.lastResult != null ||
-                                        viewModel.errorMessage != null) ...[
-                                      const SizedBox(height: 16),
-                                      ResultsPanel(viewModel: viewModel),
-                                    ],
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(
+                                    child: SettingsPanel(
+                                      viewModel: viewModel,
+                                      fillHeight: true,
+                                    ),
+                                  ),
+                                  if (hasResults) ...[
+                                    const SizedBox(height: 12),
+                                    ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxHeight:
+                                            (constraints.maxHeight - 40) * 0.42,
+                                      ),
+                                      child: SingleChildScrollView(
+                                        child:
+                                            ResultsPanel(viewModel: viewModel),
+                                      ),
+                                    ),
                                   ],
-                                ),
+                                ],
                               ),
                             ),
                           ],

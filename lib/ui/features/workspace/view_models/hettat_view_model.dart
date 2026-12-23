@@ -9,6 +9,7 @@ import 'package:hettat/core/telemetry/sentry_config.dart';
 import 'package:hettat/core/utils/diagnostic_report.dart';
 import 'package:hettat/core/utils/formatters.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
+import 'package:hettat/data/services/ffmpeg_downloader.dart';
 import 'package:hettat/data/services/ffmpeg_service.dart';
 import 'package:hettat/data/services/preferences_service.dart';
 import 'package:hettat/domain/models/console_log_entry.dart';
@@ -29,9 +30,24 @@ class HettatViewModel extends ChangeNotifier {
   final PreferencesService? _preferencesService;
   bool _preferencesLoaded = false;
 
-  // Tool status
+  // Tool status & in-app FFmpeg download state
   ToolAvailability? _toolAvailability;
   ToolAvailability? get toolAvailability => _toolAvailability;
+
+  bool _isDownloadingFfmpeg = false;
+  bool get isDownloadingFfmpeg => _isDownloadingFfmpeg;
+
+  bool _isFfmpegDownloadPaused = false;
+  bool get isFfmpegDownloadPaused => _isFfmpegDownloadPaused;
+
+  double _ffmpegDownloadProgress = 0.0;
+  double get ffmpegDownloadProgress => _ffmpegDownloadProgress;
+
+  String _ffmpegDownloadStatus = '';
+  String get ffmpegDownloadStatus => _ffmpegDownloadStatus;
+
+  String? _ffmpegDownloadError;
+  String? get ffmpegDownloadError => _ffmpegDownloadError;
 
   // Mode & inputs
   WorkflowMode _mode = WorkflowMode.mergeAndSplit;
@@ -216,14 +232,25 @@ class HettatViewModel extends ChangeNotifier {
   Future<void> init() async {
     await loadPreferences();
 
-    WindowThemeSync.listenSystemThemeChanges((isDark) {
+    void handleSystemDarkChange(bool isDark) {
       if (_systemIsDark == isDark) return;
       _systemIsDark = isDark;
       if (_themeMode == ThemeMode.system) {
         WindowThemeSync.setDarkTheme(effectiveIsDark);
         notifyListeners();
       }
-    });
+    }
+
+    WindowThemeSync.listenSystemThemeChanges(handleSystemDarkChange);
+
+    final prevBrightnessCallback =
+        PlatformDispatcher.instance.onPlatformBrightnessChanged;
+    PlatformDispatcher.instance.onPlatformBrightnessChanged = () {
+      prevBrightnessCallback?.call();
+      handleSystemDarkChange(
+        PlatformDispatcher.instance.platformBrightness == Brightness.dark,
+      );
+    };
 
     final sysDark = await WindowThemeSync.getSystemDarkMode();
     if (sysDark != null) {
@@ -234,9 +261,14 @@ class HettatViewModel extends ChangeNotifier {
     }
     await WindowThemeSync.setDarkTheme(effectiveIsDark);
 
+    await recheckTools();
+  }
+
+  Future<void> recheckTools() async {
     _addLog(LogLevel.info, 'Checking local ffmpeg & ffprobe availability...');
     _toolAvailability = await _repository.checkTools();
     if (_toolAvailability!.isReady) {
+      _ffmpegDownloadError = null;
       _addLog(
         LogLevel.success,
         'Ready: ${_toolAvailability!.ffmpegVersion ?? 'ffmpeg found'}',
@@ -250,14 +282,73 @@ class HettatViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> downloadFfmpeg() async {
+    if (_isDownloadingFfmpeg || _isProcessing) return;
+    final resuming = _isFfmpegDownloadPaused;
+    _isDownloadingFfmpeg = true;
+    _isFfmpegDownloadPaused = false;
+    if (!resuming) {
+      _ffmpegDownloadProgress = 0.0;
+    }
+    _ffmpegDownloadStatus =
+        resuming ? 'Resuming download...' : 'Starting download...';
+    _ffmpegDownloadError = null;
+    notifyListeners();
+
+    try {
+      await _repository.downloadFfmpeg(
+        onLog: _addLog,
+        onProgress: (progress, status) {
+          _ffmpegDownloadProgress = progress;
+          _ffmpegDownloadStatus = status;
+          notifyListeners();
+        },
+      );
+      _ffmpegDownloadStatus = 'Verifying FFmpeg...';
+      notifyListeners();
+      await recheckTools();
+    } on DownloadPausedException {
+      _isFfmpegDownloadPaused = true;
+      _ffmpegDownloadStatus =
+          'Paused (${(_ffmpegDownloadProgress * 100).round()}%)';
+      _addLog(LogLevel.info, 'FFmpeg download paused.');
+    } on OperationCancelledException {
+      _isFfmpegDownloadPaused = false;
+      _ffmpegDownloadProgress = 0.0;
+      _ffmpegDownloadError = 'Download cancelled.';
+      _addLog(LogLevel.warning, 'FFmpeg download cancelled by user.');
+    } catch (e) {
+      _ffmpegDownloadError = e.toString();
+      _addLog(LogLevel.error, 'FFmpeg download failed: $e');
+    } finally {
+      _isDownloadingFfmpeg = false;
+      notifyListeners();
+    }
+  }
+
+  void pauseFfmpegDownload() {
+    if (!_isDownloadingFfmpeg) return;
+    _ffmpegDownloadStatus = 'Pausing...';
+    _repository.pauseFfmpegDownload();
+    notifyListeners();
+  }
+
+  void cancelFfmpegDownload() {
+    if (!_isDownloadingFfmpeg && !_isFfmpegDownloadPaused) return;
+    _isFfmpegDownloadPaused = false;
+    _ffmpegDownloadProgress = 0.0;
+    _ffmpegDownloadStatus = 'Cancelling...';
+    _repository.cancelFfmpegDownload();
+    notifyListeners();
+  }
+
   Future<void> setThemeMode(ThemeMode mode) async {
     if (_themeMode == mode) return;
     _themeMode = mode;
     if (mode == ThemeMode.system) {
       final sysDark = await WindowThemeSync.getSystemDarkMode();
-      if (sysDark != null) {
-        _systemIsDark = sysDark;
-      }
+      _systemIsDark = sysDark ??
+          (PlatformDispatcher.instance.platformBrightness == Brightness.dark);
     }
     await WindowThemeSync.setDarkTheme(effectiveIsDark);
     unawaited(_persistPreferences());
