@@ -32,6 +32,9 @@ class VideoRepository {
         onProgress: onProgress,
       );
 
+  PendingFfmpegDownload? inspectPendingFfmpegDownload() =>
+      _ffmpegDownloader.inspectPendingDownload();
+
   void pauseFfmpegDownload() => _ffmpegDownloader.pause();
 
   void cancelFfmpegDownload() => _ffmpegDownloader.cancel();

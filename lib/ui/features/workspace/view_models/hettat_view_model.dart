@@ -269,11 +269,22 @@ class HettatViewModel extends ChangeNotifier {
     _toolAvailability = await _repository.checkTools();
     if (_toolAvailability!.isReady) {
       _ffmpegDownloadError = null;
+      _isFfmpegDownloadPaused = false;
       _addLog(
         LogLevel.success,
         'Ready: ${_toolAvailability!.ffmpegVersion ?? 'ffmpeg found'}',
       );
     } else {
+      if (!_isDownloadingFfmpeg) {
+        final pending = _repository.inspectPendingFfmpegDownload();
+        if (pending != null) {
+          _isFfmpegDownloadPaused = true;
+          _ffmpegDownloadProgress = pending.progress;
+          _ffmpegDownloadStatus = pending.totalBytes != null
+              ? 'Paused — ${Formatters.fileSize(pending.downloadedBytes)} / ${Formatters.fileSize(pending.totalBytes!)}'
+              : 'Paused — ${Formatters.fileSize(pending.downloadedBytes)} downloaded';
+        }
+      }
       _addLog(
         LogLevel.error,
         _toolAvailability!.errorMessage ?? 'ffmpeg / ffprobe not found.',

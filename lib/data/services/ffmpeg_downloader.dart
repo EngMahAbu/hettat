@@ -9,6 +9,24 @@ import 'ffmpeg_service.dart';
 
 typedef DownloadProgressCallback = void Function(double progress, String status);
 
+/// Describes an incomplete FFmpeg download saved on disk from a prior session.
+class PendingFfmpegDownload {
+  const PendingFfmpegDownload({
+    required this.downloadedBytes,
+    this.totalBytes,
+  });
+
+  final int downloadedBytes;
+  final int? totalBytes;
+
+  double get progress {
+    if (totalBytes != null && totalBytes! > 0) {
+      return ((downloadedBytes / totalBytes!) * 0.80).clamp(0.01, 0.80);
+    }
+    return 0.0;
+  }
+}
+
 /// Thrown when the user pauses an active FFmpeg download (partial file kept).
 class DownloadPausedException implements Exception {
   const DownloadPausedException();
@@ -37,6 +55,50 @@ class FfmpegDownloader {
   bool _isPaused = false;
   Directory? _activeCacheDir;
 
+  /// Checks whether a partial FFmpeg download exists on disk from a previous
+  /// paused or interrupted session so the UI can immediately offer Resume.
+  PendingFfmpegDownload? inspectPendingDownload({
+    Directory? targetBinDir,
+  }) {
+    final binDir = targetBinDir ?? FfmpegService.managedBinDirectory();
+    if (binDir == null) return null;
+    final cacheDir = Directory(p.join(binDir.path, '.download_cache'));
+    if (!cacheDir.existsSync()) return null;
+
+    final fileNames = Platform.isWindows
+        ? const ['ffmpeg-win64.zip']
+        : Platform.isMacOS
+            ? const ['ffmpeg-macos.zip', 'ffprobe-macos.zip']
+            : const ['ffmpeg-linux.tar.xz'];
+
+    var downloaded = 0;
+    var total = 0;
+    var hasTotal = false;
+
+    for (final name in fileNames) {
+      final file = File(p.join(cacheDir.path, name));
+      if (file.existsSync()) {
+        downloaded += file.lengthSync();
+      }
+      final metaFile = File('${file.path}.total');
+      if (metaFile.existsSync()) {
+        try {
+          final parsed = int.tryParse(metaFile.readAsStringSync().trim());
+          if (parsed != null && parsed > 0) {
+            total += parsed;
+            hasTotal = true;
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (downloaded <= 0) return null;
+    return PendingFfmpegDownload(
+      downloadedBytes: downloaded,
+      totalBytes: hasTotal && total >= downloaded ? total : null,
+    );
+  }
+
   /// Pauses the active download, preserving partial bytes on disk for resume.
   void pause() {
     _isPaused = true;
@@ -45,14 +107,20 @@ class FfmpegDownloader {
   }
 
   /// Cancels the active or paused download and deletes any cached partial files.
-  void cancel() {
+  void cancel({Directory? targetBinDir}) {
     _isCancelled = true;
     _isPaused = false;
     _activeClient?.close(force: true);
     _activeClient = null;
     _activeProcess?.kill(ProcessSignal.sigterm);
     _activeProcess = null;
-    final cacheDir = _activeCacheDir;
+    final cacheDir = _activeCacheDir ??
+        (() {
+          final binDir = targetBinDir ?? FfmpegService.managedBinDirectory();
+          return binDir == null
+              ? null
+              : Directory(p.join(binDir.path, '.download_cache'));
+        })();
     if (cacheDir != null) {
       unawaited(_safeDeleteDir(cacheDir));
       _activeCacheDir = null;
@@ -351,6 +419,13 @@ class FfmpegDownloader {
                 : -1);
       } else if (response.contentLength > 0) {
         totalBytes = response.contentLength;
+      }
+
+      if (totalBytes > 0) {
+        try {
+          await File('${destination.path}.total')
+              .writeAsString('$totalBytes');
+        } catch (_) {}
       }
 
       var lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
