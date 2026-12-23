@@ -47,51 +47,58 @@ Push the branch, open a Pull Request targeting **`develop`**, and delete the fea
 git push -u origin feature/<short-name>
 ```
 
-## Cutting a Release
+## Cutting a Release (Protected-Branch Workflow)
+
+Because both `master` and `develop` are protected (no direct pushes), releases use PRs end-to-end:
 
 ```bash
-# 1. Start release branch from develop
+# 1. Start a release branch from develop
 git checkout develop && git pull origin develop
 git checkout -b release/1.1.0
 
 # 2. Bump `version:` in pubspec.yaml (e.g. 1.1.0+2) and fix any release blockers
 git commit -am "chore(release): prepare v1.1.0"
-
-# 3. Open PR into master (or merge locally with --no-ff), then tag
-git checkout master && git pull origin master
-git merge --no-ff release/1.1.0
-git tag -a v1.1.0 -m "Release v1.1.0"
-git push origin master --tags
-
-# 4. Merge back into develop so release fixes/version bump stay in sync
-git checkout develop && git pull origin develop
-git merge --no-ff release/1.1.0
-git push origin develop
-
-# 5. Clean up
-git branch -d release/1.1.0
+git push -u origin release/1.1.0
 ```
+
+3. Open a PR **`release/1.1.0` → `master`**. Wait for CI (`Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`), merge with **Create a merge commit**, and delete `release/1.1.0` on GitHub.
+4. Tag and push the release on `master` (this automatically triggers `.github/workflows/release.yml` to build and publish all 3 release archives):
+   ```bash
+   git checkout master && git pull origin master
+   git tag -a v1.1.0 -m "Release v1.1.0"
+   git push origin v1.1.0
+   ```
+5. **Back-merge into `develop`**: Open a PR **`master` → `develop`** (`chore(release): back-merge v1.1.0 into develop`) so `develop` receives any release commits/version bump.
+   - CI automatically reports `skipped` on `master` → `develop` back-merge PRs because `master` already passed CI.
+   - **Do not** delete `master` after merging.
+6. Clean up locally:
+   ```bash
+   git checkout develop && git pull origin develop
+   git fetch origin --prune
+   git branch -d release/1.1.0   # or -D after verifying it's in master
+   ```
 
 ## Emergency Hotfix
 
 ```bash
+# 1. Branch from master
 git checkout master && git pull origin master
 git checkout -b hotfix/<short-name>
 
-# Apply fix, bump patch version in pubspec.yaml, verify tests
+# 2. Apply fix, bump patch version in pubspec.yaml, verify tests
 git commit -am "fix(<scope>): <description>"
-
-# Merge into master and tag
-git checkout master && git merge --no-ff hotfix/<short-name>
-git tag -a v1.0.1 -m "Hotfix v1.0.1"
-git push origin master --tags
-
-# Merge back into develop
-git checkout develop && git merge --no-ff hotfix/<short-name>
-git push origin develop
-
-git branch -d hotfix/<short-name>
+git push -u origin hotfix/<short-name>
 ```
+
+3. Open a PR **`hotfix/<short-name>` → `master`**, merge with **Create a merge commit**, and delete the hotfix branch on GitHub.
+4. Tag and push on `master` (triggers the Release workflow):
+   ```bash
+   git checkout master && git pull origin master
+   git tag -a v1.0.1 -m "Hotfix v1.0.1"
+   git push origin v1.0.1
+   ```
+5. Back-merge **`master` → `develop`** via PR (CI skips automatically) and do **not** delete `master`.
+6. Clean up locally with `git fetch origin --prune && git branch -d hotfix/<short-name>`.
 
 ## Recommended GitHub Settings
 
