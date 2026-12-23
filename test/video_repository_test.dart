@@ -21,6 +21,12 @@ void main() {
       );
       expect(
         SentryConfig.scrubPersonalPaths(
+          'Failed reading /Users/mentor/Movies/Zoom/lecture.mp4',
+        ),
+        'Failed reading /Users/<redacted>/Movies/Zoom/lecture.mp4',
+      );
+      expect(
+        SentryConfig.scrubPersonalPaths(
           r'Failed reading C:\Users\Mentor\Videos\part1.mp4',
         ),
         r'Failed reading C:\Users\<redacted>\Videos\part1.mp4',

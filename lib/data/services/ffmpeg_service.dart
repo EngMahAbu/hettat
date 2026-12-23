@@ -77,6 +77,9 @@ class FfmpegService {
         p.join(appDir, exeName),
         p.join(appDir, 'bin', exeName),
       ]);
+      if (Platform.isMacOS) {
+        candidates.add(p.normalize(p.join(appDir, '..', 'Resources', exeName)));
+      }
     } catch (_) {
       // Ignore executable lookup errors.
     }
@@ -106,6 +109,7 @@ class FfmpegService {
       candidates.addAll([
         p.join('/opt/homebrew/bin', exeName),
         p.join('/usr/local/bin', exeName),
+        p.join('/opt/local/bin', exeName),
       ]);
     }
 
@@ -551,6 +555,16 @@ class FfmpegService {
         final cols = lines[1].trim().split(RegExp(r'\s+'));
         if (cols.length >= 4) {
           return int.tryParse(cols[3]);
+        }
+      } else if (Platform.isMacOS) {
+        final res = await Process.run('df', ['-k', '-P', target.path]);
+        if (res.exitCode != 0) return null;
+        final lines = LineSplitter.split(res.stdout.toString()).toList();
+        if (lines.length < 2) return null;
+        final cols = lines[1].trim().split(RegExp(r'\s+'));
+        if (cols.length >= 4) {
+          final availKb = int.tryParse(cols[3]);
+          if (availKb != null) return availKb * 1024;
         }
       } else if (Platform.isWindows) {
         final root = p.rootPrefix(target.path);

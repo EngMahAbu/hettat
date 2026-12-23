@@ -3,13 +3,15 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 /// Syncs the native desktop window chrome (Linux GTK3 header bar, Windows DWM
-/// title bar) with Flutter's theme and listens for live OS color-scheme changes.
+/// title bar, macOS NSWindow appearance) with Flutter's theme and listens for
+/// live OS color-scheme changes.
 class WindowThemeSync {
   WindowThemeSync._();
 
   static const _channel = MethodChannel('hettat/window_theme');
 
-  static bool get _isSupported => Platform.isLinux || Platform.isWindows;
+  static bool get _isSupported =>
+      Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
   static void listenSystemThemeChanges(void Function(bool isDark) onChanged) {
     if (!_isSupported) return;

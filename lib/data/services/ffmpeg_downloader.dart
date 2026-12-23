@@ -45,9 +45,14 @@ class FfmpegDownloader {
       'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz';
   static const _linuxArm64Url =
       'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl.tar.xz';
-  static const _macosFfmpegUrl = 'https://evermeet.cx/ffmpeg/getrelease/zip';
-  static const _macosFfprobeUrl =
-      'https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip';
+  static const _macosArm64FfmpegUrl =
+      'https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip';
+  static const _macosArm64FfprobeUrl =
+      'https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip';
+  static const _macosAmd64FfmpegUrl =
+      'https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip';
+  static const _macosAmd64FfprobeUrl =
+      'https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffprobe.zip';
 
   HttpClient? _activeClient;
   Process? _activeProcess;
@@ -304,13 +309,22 @@ class FfmpegDownloader {
     required LogCallback onLog,
     required DownloadProgressCallback onProgress,
   }) async {
+    final archRes = await Process.run('uname', ['-m']);
+    final arch = archRes.stdout.toString().trim().toLowerCase();
+    final isArm64 = arch == 'arm64' || arch == 'aarch64';
+    final ffmpegUrl = isArm64 ? _macosArm64FfmpegUrl : _macosAmd64FfmpegUrl;
+    final ffprobeUrl = isArm64 ? _macosArm64FfprobeUrl : _macosAmd64FfprobeUrl;
+
     final ffmpegZip = File(p.join(cacheDir.path, 'ffmpeg-macos.zip'));
     final ffprobeZip = File(p.join(cacheDir.path, 'ffprobe-macos.zip'));
     final extractDir = Directory(p.join(cacheDir.path, 'extract'));
 
-    onLog(LogLevel.info, 'Downloading FFmpeg for macOS...');
+    onLog(
+      LogLevel.info,
+      'Downloading static FFmpeg for macOS (${isArm64 ? 'arm64' : 'x64'})...',
+    );
     await _downloadFile(
-      url: _macosFfmpegUrl,
+      url: ffmpegUrl,
       destination: ffmpegZip,
       progressStart: 0.0,
       progressEnd: 0.45,
@@ -320,7 +334,7 @@ class FfmpegDownloader {
 
     _checkStopState();
     await _downloadFile(
-      url: _macosFfprobeUrl,
+      url: ffprobeUrl,
       destination: ffprobeZip,
       progressStart: 0.45,
       progressEnd: 0.82,
@@ -352,6 +366,9 @@ class FfmpegDownloader {
     );
     for (final file in copied) {
       await Process.run('chmod', ['+x', file.path]);
+      try {
+        await Process.run('xattr', ['-d', 'com.apple.quarantine', file.path]);
+      } catch (_) {}
     }
   }
 

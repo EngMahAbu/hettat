@@ -23,6 +23,7 @@ Pre-built binaries are published on the [GitHub Releases](https://github.com/Eng
   - `hettat-windows-x64-with-ffmpeg-vX.Y.Z.zip` — portable archive with FFmpeg bundled.
   - `hettat-windows-x64-vX.Y.Z.zip` — lightweight portable archive (uses system FFmpeg, or click **Download FFmpeg** inside Settings).
 - **Linux (x64):** `hettat-linux-x64-vX.Y.Z.tar.gz` — uses system FFmpeg (`sudo dnf install ffmpeg` / `sudo apt install ffmpeg`) or click **Download FFmpeg** inside Settings.
+- **macOS (Apple Silicon — Experimental):** `hettat-macos-arm64-vX.Y.Z.zip` — extract `Hettat.app` to `/Applications`; uses Homebrew FFmpeg (`brew install ffmpeg`) or click **Download FFmpeg** inside Settings. *(Unsigned experimental build — see [Running on macOS (Experimental)](#running-on-macos-experimental) below.)*
 
 ## Running on Fedora Linux
 
@@ -44,6 +45,27 @@ On a Windows machine with Flutter and Visual Studio C++ Desktop workload install
 flutter build windows --release --no-tree-shake-icons
 ```
 To make a portable Windows build zero-setup, place `ffmpeg.exe` and `ffprobe.exe` in the same folder as `hettat.exe` (or inside a `bin/` subfolder next to it). Hettat checks next to its own executable, then its managed per-user `bin/` folder, then common install locations and live Windows `PATH`.
+
+## Running on macOS (Experimental)
+
+macOS support (`arm64` / Apple Silicon, macOS 12.0+) is currently **experimental** — built automatically on GitHub Actions without Apple Developer code-signing/notarization.
+
+### First-Launch Gatekeeper Bypass
+Because `Hettat.app` is unsigned (ad-hoc signed only), macOS Gatekeeper blocks the first launch with an *"unidentified developer"* or *"cannot be verified"* warning. After dragging `Hettat.app` into `/Applications`, allow it once using either method:
+
+- **Option 1 — Terminal (recommended):**
+  ```bash
+  xattr -cr /Applications/Hettat.app
+  ```
+- **Option 2 — System Settings:** Try opening `Hettat.app` once, dismiss the prompt, then open **System Settings → Privacy & Security** and click **Open Anyway**.
+
+### FFmpeg Setup & Building from Source
+Hettat automatically detects FFmpeg from Homebrew (`/opt/homebrew/bin` or `/usr/local/bin`), MacPorts (`/opt/local/bin`), or its built-in 1-click **Download FFmpeg** installer in Settings (`~/Library/Application Support/Hettat/bin`).
+
+To build from source on a Mac with Flutter and Xcode installed:
+```bash
+flutter build macos --release --no-tree-shake-icons
+```
 
 ## Development & Tests
 ```bash

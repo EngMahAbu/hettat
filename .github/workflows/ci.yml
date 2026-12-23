@@ -111,3 +111,46 @@ jobs:
           name: hettat-windows-x64-ci
           path: build/windows/x64/runner/Release/
           retention-days: 7
+
+  build-macos:
+    name: Build macOS (arm64)
+    runs-on: macos-latest
+    needs: analyze-and-test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.0'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build macOS release
+        run: flutter build macos --release --no-tree-shake-icons
+
+      - name: Verify macOS app bundle & entitlements
+        shell: bash
+        run: |
+          APP_PATH="build/macos/Build/Products/Release/Hettat.app"
+          test -x "$APP_PATH/Contents/MacOS/Hettat"
+          codesign --verify --deep --strict "$APP_PATH"
+          codesign -d --entitlements - "$APP_PATH"
+
+      - name: Package macOS CI artifact
+        shell: bash
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            "build/macos/Build/Products/Release/Hettat.app" \
+            "hettat-macos-arm64-ci.zip"
+
+      - name: Upload macOS build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: hettat-macos-arm64-ci
+          path: hettat-macos-arm64-ci.zip
+          retention-days: 7
