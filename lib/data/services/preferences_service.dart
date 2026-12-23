@@ -78,6 +78,9 @@ class PreferencesService {
     }
   }
 
+  /// Waits for all queued save operations to finish flushing to disk.
+  Future<void> flush() => _pendingSave;
+
   /// Writes preferences atomically to disk, serialized so concurrent saves cannot collide.
   Future<void> save(UserPreferences preferences) {
     final next = _pendingSave.then((_) async {
