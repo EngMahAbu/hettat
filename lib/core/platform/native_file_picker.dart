@@ -58,6 +58,7 @@ class NativeFilePicker {
     return getDirectoryPath(
       initialDirectory: initialDirectory,
       confirmButtonText: 'Select Output Folder',
+      canCreateDirectories: true,
     );
   }
 }

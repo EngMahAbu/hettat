@@ -177,7 +177,7 @@ jobs:
           retention-days: 14
 
   package-macos:
-    name: Package macOS (arm64)
+    name: Package macOS (Universal)
     runs-on: macos-latest
     needs: verify
     steps:
@@ -197,26 +197,54 @@ jobs:
       - name: Build macOS release
         run: flutter build macos --release --no-tree-shake-icons
 
-      - name: Package macOS archive
+      - name: Verify & package macOS DMG and ZIP
         shell: bash
         run: |
           APP_PATH="build/macos/Build/Products/Release/Hettat.app"
-          test -x "$APP_PATH/Contents/MacOS/Hettat"
+          BIN_PATH="$APP_PATH/Contents/MacOS/Hettat"
+          test -x "$BIN_PATH"
+
+          ARCHS="$(lipo -archs "$BIN_PATH")"
+          echo "Mach-O architectures: $ARCHS"
+          [[ "$ARCHS" == *"arm64"* && "$ARCHS" == *"x86_64"* ]]
+
           codesign --verify --deep --strict "$APP_PATH"
+
+          ENT_PLIST="$RUNNER_TEMP/entitlements.plist"
+          codesign -d --entitlements :- "$APP_PATH" > "$ENT_PLIST"
+          SANDBOX="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$ENT_PLIST")"
+          NET_CLIENT="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.network.client' "$ENT_PLIST")"
+          [[ "$SANDBOX" == "false" ]]
+          [[ "$NET_CLIENT" == "true" ]]
 
           VERSION="${GITHUB_REF_NAME}"
           if [[ "$VERSION" != v* ]]; then
             VERSION="dev-${GITHUB_SHA::7}"
           fi
-          ARCHIVE="hettat-macos-arm64-${VERSION}.zip"
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ARCHIVE"
-          echo "ARCHIVE_NAME=$ARCHIVE" >> "$GITHUB_ENV"
 
-      - name: Upload macOS release artifact
+          ZIP_ARCHIVE="hettat-macos-universal-${VERSION}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_ARCHIVE"
+
+          DMG_ARCHIVE="hettat-macos-universal-${VERSION}.dmg"
+          DMG_STAGE="$RUNNER_TEMP/dmg_stage"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          ditto "$APP_PATH" "$DMG_STAGE/Hettat.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create \
+            -volname "Hettat" \
+            -srcfolder "$DMG_STAGE" \
+            -ov \
+            -format UDZO \
+            "$DMG_ARCHIVE"
+
+      - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: release-macos
-          path: ${{ env.ARCHIVE_NAME }}
+          path: |
+            hettat-macos-universal-*.dmg
+            hettat-macos-universal-*.zip
           retention-days: 14
 
   publish-release:
@@ -251,5 +279,5 @@ jobs:
         with:
           generate_release_notes: true
           body: |
-            > **macOS (Apple Silicon — Experimental):** `hettat-macos-arm64-*.zip` is currently experimental and distributed without Apple Developer notarization. On first launch after moving `Hettat.app` to `/Applications`, bypass Gatekeeper once via `xattr -cr /Applications/Hettat.app` or **System Settings → Privacy & Security → Open Anyway**.
+            > **macOS (Universal — Experimental):** `hettat-macos-universal-*.dmg` and `hettat-macos-universal-*.zip` run natively on both Apple Silicon (`arm64`) and Intel (`x86_64`) Macs, and are currently distributed without Apple Developer notarization. After dragging `Hettat.app` into `/Applications`, bypass Gatekeeper once via `xattr -cr /Applications/Hettat.app` or **System Settings → Privacy & Security → Open Anyway**.
           files: dist/*

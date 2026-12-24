@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hettat/core/platform/url_opener.dart';
@@ -121,7 +123,9 @@ class ResultsPanel extends StatelessWidget {
                 FilledButton.tonalIcon(
                   onPressed: viewModel.openOutputFolder,
                   icon: const Icon(Icons.folder_open_rounded, size: 18),
-                  label: const Text('Open Folder'),
+                  label: Text(
+                    Platform.isMacOS ? 'Open in Finder' : 'Open Folder',
+                  ),
                 ),
               ],
             ),

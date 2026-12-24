@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
 import 'package:hettat/data/services/ffmpeg_service.dart';
@@ -146,5 +149,39 @@ void main() {
 
     expect(find.text('FFmpeg or FFprobe Missing'), findsOneWidget);
     expect(find.text('Download FFmpeg'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Settings shortcut (Ctrl+, / Cmd+,) opens Settings without stacking duplicate dialogs',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final vm = HettatViewModel(
+      repository: VideoRepository(ffmpegService: _StubFfmpegService()),
+    );
+
+    await tester.pumpWidget(HettatApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    final modifier = Platform.isMacOS
+        ? LogicalKeyboardKey.metaLeft
+        : LogicalKeyboardKey.controlLeft;
+
+    await tester.sendKeyDownEvent(modifier);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(modifier);
+    await tester.pumpAndSettle();
+
+    expect(find.text('FFmpeg Engine'), findsOneWidget);
+
+    // Triggering shortcut again while Settings is open does not stack another dialog
+    await tester.sendKeyDownEvent(modifier);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(modifier);
+    await tester.pumpAndSettle();
+
+    expect(find.text('FFmpeg Engine'), findsOneWidget);
   });
 }

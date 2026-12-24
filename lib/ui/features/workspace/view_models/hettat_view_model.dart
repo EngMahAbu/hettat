@@ -115,6 +115,8 @@ class HettatViewModel extends ChangeNotifier {
   ProcessingResult? _lastResult;
   ProcessingResult? get lastResult => _lastResult;
 
+  Completer<void>? _activeOperationDone;
+
   // Console state (hidden by default)
   final List<ConsoleLogEntry> _logs = [];
   List<ConsoleLogEntry> get logs => List.unmodifiable(_logs);
@@ -236,7 +238,10 @@ class HettatViewModel extends ChangeNotifier {
       if (_systemIsDark == isDark) return;
       _systemIsDark = isDark;
       if (_themeMode == ThemeMode.system) {
-        WindowThemeSync.setDarkTheme(effectiveIsDark);
+        WindowThemeSync.setDarkTheme(
+          effectiveIsDark,
+          isSystemMode: true,
+        );
         notifyListeners();
       }
     }
@@ -259,7 +264,10 @@ class HettatViewModel extends ChangeNotifier {
       _systemIsDark =
           PlatformDispatcher.instance.platformBrightness == Brightness.dark;
     }
-    await WindowThemeSync.setDarkTheme(effectiveIsDark);
+    await WindowThemeSync.setDarkTheme(
+      effectiveIsDark,
+      isSystemMode: _themeMode == ThemeMode.system,
+    );
 
     await recheckTools();
   }
@@ -361,7 +369,10 @@ class HettatViewModel extends ChangeNotifier {
       _systemIsDark = sysDark ??
           (PlatformDispatcher.instance.platformBrightness == Brightness.dark);
     }
-    await WindowThemeSync.setDarkTheme(effectiveIsDark);
+    await WindowThemeSync.setDarkTheme(
+      effectiveIsDark,
+      isSystemMode: mode == ThemeMode.system,
+    );
     unawaited(_persistPreferences());
     notifyListeners();
   }
@@ -602,6 +613,8 @@ class HettatViewModel extends ChangeNotifier {
   Future<void> runWorkflow() async {
     if (!canRun) return;
 
+    final opDone = Completer<void>();
+    _activeOperationDone = opDone;
     _isProcessing = true;
     _progress = 0.0;
     _statusText = 'Starting...';
@@ -638,6 +651,10 @@ class HettatViewModel extends ChangeNotifier {
       _addLog(LogLevel.error, 'Failed: $e');
     } finally {
       _isProcessing = false;
+      if (!opDone.isCompleted) opDone.complete();
+      if (identical(_activeOperationDone, opDone)) {
+        _activeOperationDone = null;
+      }
       notifyListeners();
     }
   }
@@ -649,11 +666,32 @@ class HettatViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Terminates any active child `ffmpeg` or extraction processes and flushes
+  /// preferences cleanly before the OS closes the application (`Cmd+Q`).
+  Future<void> prepareForAppExit() async {
+    if (_isProcessing) {
+      _repository.cancel();
+      final pendingOp = _activeOperationDone;
+      if (pendingOp != null) {
+        await pendingOp.future.timeout(
+          const Duration(milliseconds: 800),
+          onTimeout: () {},
+        );
+      }
+    }
+    if (_isDownloadingFfmpeg) {
+      _repository.stopFfmpegDownloadForAppExit();
+    }
+    await _preferencesService?.flush();
+  }
+
   Future<void> mergeTinyTail() async {
     if (_isProcessing || _lastResult == null || !_lastResult!.hasTinyTail) {
       return;
     }
 
+    final opDone = Completer<void>();
+    _activeOperationDone = opDone;
     _isProcessing = true;
     _progress = 0.0;
     _statusText = 'Merging tiny trailing part...';
@@ -675,6 +713,10 @@ class HettatViewModel extends ChangeNotifier {
       _addLog(LogLevel.error, _errorMessage!);
     } finally {
       _isProcessing = false;
+      if (!opDone.isCompleted) opDone.complete();
+      if (identical(_activeOperationDone, opDone)) {
+        _activeOperationDone = null;
+      }
       notifyListeners();
     }
   }

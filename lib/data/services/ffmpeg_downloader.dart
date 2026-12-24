@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -14,12 +15,18 @@ class PendingFfmpegDownload {
   const PendingFfmpegDownload({
     required this.downloadedBytes,
     this.totalBytes,
+    this.progressOverride,
   });
 
   final int downloadedBytes;
   final int? totalBytes;
+  final double? progressOverride;
 
   double get progress {
+    final override = progressOverride;
+    if (override != null && override > 0) {
+      return override.clamp(0.01, 0.80);
+    }
     if (totalBytes != null && totalBytes! > 0) {
       return ((downloadedBytes / totalBytes!) * 0.80).clamp(0.01, 0.80);
     }
@@ -37,7 +44,8 @@ class DownloadPausedException implements Exception {
 
 /// Downloads and installs static `ffmpeg` and `ffprobe` binaries into Hettat's
 /// per-user managed bin directory with no admin rights, terminal, or PATH edits.
-/// Supports HTTP Range pause/resume and clean cancellation.
+/// Supports HTTP Range pause/resume, cross-release redirect/ETag validation,
+/// macOS SHA-256 checksum verification, and clean cancellation.
 class FfmpegDownloader {
   static const _win64Url =
       'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip';
@@ -58,49 +66,85 @@ class FfmpegDownloader {
   Process? _activeProcess;
   bool _isCancelled = false;
   bool _isPaused = false;
+  bool _invalidateCacheOnFailure = false;
   Directory? _activeCacheDir;
 
   /// Checks whether a partial FFmpeg download exists on disk from a previous
   /// paused or interrupted session so the UI can immediately offer Resume.
+  ///
+  /// Handles multi-archive downloads (macOS `ffmpeg` + `ffprobe`) accurately by
+  /// weighting each expected archive across the `0.00..0.80` download window so
+  /// paused progress never jumps backward upon resume.
   PendingFfmpegDownload? inspectPendingDownload({
     Directory? targetBinDir,
+    bool? isWindowsOverride,
+    bool? isMacOSOverride,
   }) {
     final binDir = targetBinDir ?? FfmpegService.managedBinDirectory();
     if (binDir == null) return null;
     final cacheDir = Directory(p.join(binDir.path, '.download_cache'));
     if (!cacheDir.existsSync()) return null;
 
-    final fileNames = Platform.isWindows
+    final isWin = isWindowsOverride ?? Platform.isWindows;
+    final isMac = !isWin && (isMacOSOverride ?? Platform.isMacOS);
+
+    final fileNames = isWin
         ? const ['ffmpeg-win64.zip']
-        : Platform.isMacOS
+        : isMac
             ? const ['ffmpeg-macos.zip', 'ffprobe-macos.zip']
             : const ['ffmpeg-linux.tar.xz'];
 
+    final sliceWeight = 0.80 / fileNames.length;
     var downloaded = 0;
     var total = 0;
-    var hasTotal = false;
+    var knownTotalsCount = 0;
+    var weightedProgress = 0.0;
+    var hasProgressEstimate = false;
 
     for (final name in fileNames) {
       final file = File(p.join(cacheDir.path, name));
-      if (file.existsSync()) {
-        downloaded += file.lengthSync();
-      }
+      final doneFile = File('${file.path}.done');
       final metaFile = File('${file.path}.total');
+
+      final isDone = doneFile.existsSync() && file.existsSync();
+      final fileBytes = file.existsSync() ? file.lengthSync() : 0;
+      downloaded += fileBytes;
+
+      int? fileTotal;
       if (metaFile.existsSync()) {
         try {
           final parsed = int.tryParse(metaFile.readAsStringSync().trim());
           if (parsed != null && parsed > 0) {
-            total += parsed;
-            hasTotal = true;
+            fileTotal = parsed;
           }
         } catch (_) {}
+      }
+      if (fileTotal == null && isDone && fileBytes > 0) {
+        fileTotal = fileBytes;
+      }
+
+      if (fileTotal != null && fileTotal > 0) {
+        total += fileTotal;
+        knownTotalsCount++;
+        final frac = isDone ? 1.0 : (fileBytes / fileTotal).clamp(0.0, 1.0);
+        weightedProgress += frac * sliceWeight;
+        if (fileBytes > 0) {
+          hasProgressEstimate = true;
+        }
+      } else if (isDone && fileBytes > 0) {
+        weightedProgress += sliceWeight;
+        hasProgressEstimate = true;
       }
     }
 
     if (downloaded <= 0) return null;
+    final allTotalsKnown =
+        knownTotalsCount == fileNames.length && total >= downloaded;
+
     return PendingFfmpegDownload(
       downloadedBytes: downloaded,
-      totalBytes: hasTotal && total >= downloaded ? total : null,
+      totalBytes: allTotalsKnown ? total : null,
+      progressOverride: hasProgressEstimate ? weightedProgress : null,
     );
   }
 
@@ -109,6 +153,16 @@ class FfmpegDownloader {
     _isPaused = true;
     _activeClient?.close(force: true);
     _activeClient = null;
+  }
+
+  /// Stops any active network stream or archive extraction subprocess when the
+  /// application is exiting, preserving cached partial bytes for next launch.
+  void stopForAppExit() {
+    _isPaused = true;
+    _activeClient?.close(force: true);
+    _activeClient = null;
+    _activeProcess?.kill(ProcessSignal.sigterm);
+    _activeProcess = null;
   }
 
   /// Cancels the active or paused download and deletes any cached partial files.
@@ -142,6 +196,7 @@ class FfmpegDownloader {
   }) async {
     _isCancelled = false;
     _isPaused = false;
+    _invalidateCacheOnFailure = false;
     final binDir = targetBinDir ?? FfmpegService.managedBinDirectory();
     if (binDir == null) {
       throw const FfmpegException(
@@ -191,7 +246,9 @@ class FfmpegDownloader {
       // Keep partial files in cacheDir so Resume continues where it left off.
       rethrow;
     } catch (_) {
-      if (_isCancelled) {
+      // Wipe cache on explicit cancel OR if checksum/extraction failed on a
+      // completed archive so retries never get stuck on stale `.done` files.
+      if (_isCancelled || _invalidateCacheOnFailure) {
         shouldCleanCache = true;
       }
       rethrow;
@@ -228,6 +285,7 @@ class FfmpegDownloader {
     );
 
     _checkStopState();
+    _invalidateCacheOnFailure = true;
     await _safeDeleteDir(extractDir);
     await extractDir.create(recursive: true);
     onProgress(0.84, 'Extracting ffmpeg.exe & ffprobe.exe...');
@@ -259,9 +317,7 @@ class FfmpegDownloader {
     required LogCallback onLog,
     required DownloadProgressCallback onProgress,
   }) async {
-    final archRes = await Process.run('uname', ['-m']);
-    final arch = archRes.stdout.toString().trim().toLowerCase();
-    final isArm64 = arch == 'aarch64' || arch == 'arm64';
+    final isArm64 = await _detectIsArm64();
     final url = isArm64 ? _linuxArm64Url : _linux64Url;
 
     final archiveFile = File(p.join(cacheDir.path, 'ffmpeg-linux.tar.xz'));
@@ -281,6 +337,7 @@ class FfmpegDownloader {
     );
 
     _checkStopState();
+    _invalidateCacheOnFailure = true;
     await _safeDeleteDir(extractDir);
     await extractDir.create(recursive: true);
     onProgress(0.84, 'Extracting ffmpeg & ffprobe...');
@@ -299,7 +356,7 @@ class FfmpegDownloader {
       names: const ['ffmpeg', 'ffprobe'],
     );
     for (final file in copied) {
-      await Process.run('chmod', ['+x', file.path]);
+      await _markExecutable(file);
     }
   }
 
@@ -309,9 +366,7 @@ class FfmpegDownloader {
     required LogCallback onLog,
     required DownloadProgressCallback onProgress,
   }) async {
-    final archRes = await Process.run('uname', ['-m']);
-    final arch = archRes.stdout.toString().trim().toLowerCase();
-    final isArm64 = arch == 'arm64' || arch == 'aarch64';
+    final isArm64 = await _detectIsArm64();
     final ffmpegUrl = isArm64 ? _macosArm64FfmpegUrl : _macosAmd64FfmpegUrl;
     final ffprobeUrl = isArm64 ? _macosArm64FfprobeUrl : _macosAmd64FfprobeUrl;
 
@@ -323,29 +378,42 @@ class FfmpegDownloader {
       LogLevel.info,
       'Downloading static FFmpeg for macOS (${isArm64 ? 'arm64' : 'x64'})...',
     );
-    await _downloadFile(
+    final resolvedFfmpegUrl = await _downloadFile(
       url: ffmpegUrl,
       destination: ffmpegZip,
       progressStart: 0.0,
-      progressEnd: 0.45,
+      progressEnd: 0.40,
       label: 'Downloading ffmpeg',
       onProgress: onProgress,
     );
 
     _checkStopState();
-    await _downloadFile(
+    final resolvedFfprobeUrl = await _downloadFile(
       url: ffprobeUrl,
       destination: ffprobeZip,
-      progressStart: 0.45,
-      progressEnd: 0.82,
+      progressStart: 0.40,
+      progressEnd: 0.80,
       label: 'Downloading ffprobe',
       onProgress: onProgress,
     );
 
     _checkStopState();
+    _invalidateCacheOnFailure = true;
+    onProgress(0.83, 'Verifying SHA-256 checksums...');
+    onLog(LogLevel.info, 'Verifying FFmpeg archive SHA-256 checksums...');
+    await _verifyRemoteSha256(
+      resolvedUrl: resolvedFfmpegUrl,
+      file: ffmpegZip,
+    );
+    await _verifyRemoteSha256(
+      resolvedUrl: resolvedFfprobeUrl,
+      file: ffprobeZip,
+    );
+
+    _checkStopState();
     await _safeDeleteDir(extractDir);
     await extractDir.create(recursive: true);
-    onProgress(0.86, 'Extracting ffmpeg & ffprobe...');
+    onProgress(0.88, 'Extracting ffmpeg & ffprobe...');
     onLog(LogLevel.info, 'Extracting FFmpeg archives...');
 
     await _runExtractCommand(
@@ -365,14 +433,138 @@ class FfmpegDownloader {
       names: const ['ffmpeg', 'ffprobe'],
     );
     for (final file in copied) {
-      await Process.run('chmod', ['+x', file.path]);
+      await _markExecutable(file);
       try {
         await Process.run('xattr', ['-d', 'com.apple.quarantine', file.path]);
       } catch (_) {}
     }
   }
 
-  Future<void> _downloadFile({
+  Future<bool> _detectIsArm64() async {
+    try {
+      final archRes = await Process.run('uname', ['-m']);
+      if (archRes.exitCode == 0) {
+        final arch = archRes.stdout.toString().trim().toLowerCase();
+        if (arch.isNotEmpty) {
+          return arch == 'arm64' || arch == 'aarch64';
+        }
+      }
+    } catch (_) {}
+    return Platform.version.toLowerCase().contains('arm64');
+  }
+
+  Future<void> _markExecutable(File file) async {
+    final res = await Process.run('chmod', ['+x', file.path]);
+    if (res.exitCode != 0) {
+      throw FfmpegException(
+        'Failed to mark ${p.basename(file.path)} as executable: ${res.stderr.toString().trim()}',
+        exitCode: res.exitCode,
+      );
+    }
+  }
+
+  /// Resolves the final URI reached after following HTTP redirects.
+  static Uri resolveFinalUri(Uri initialUri, List<RedirectInfo> redirects) {
+    var current = initialUri;
+    for (final redirect in redirects) {
+      current = current.resolveUri(redirect.location);
+    }
+    return current;
+  }
+
+  /// Extracts a 64-character hex SHA-256 digest from a `.sha256` sidecar file
+  /// (e.g. `<digest>  ffmpeg.zip`).
+  static String? parseSha256Sidecar(String content) {
+    final match = RegExp(r'\b([a-fA-F0-9]{64})\b').firstMatch(content);
+    return match?.group(1)?.toLowerCase();
+  }
+
+  /// Computes the SHA-256 hex digest of [file] using the OS built-in utility
+  /// (`shasum -a 256` on macOS, `sha256sum` on Linux, `certutil` on Windows).
+  static Future<String> computeFileSha256(File file) async {
+    ProcessResult res;
+    if (Platform.isMacOS) {
+      res = await Process.run('/usr/bin/shasum', ['-a', '256', file.path]);
+    } else if (Platform.isWindows) {
+      res = await Process.run('certutil', ['-hashfile', file.path, 'SHA256']);
+    } else {
+      res = await Process.run('sha256sum', [file.path]);
+      if (res.exitCode != 0) {
+        res = await Process.run('shasum', ['-a', '256', file.path]);
+      }
+    }
+
+    if (res.exitCode != 0) {
+      throw FfmpegException(
+        'Failed to compute SHA-256 for ${p.basename(file.path)}: ${res.stderr.toString().trim()}',
+        exitCode: res.exitCode,
+      );
+    }
+    final digest = parseSha256Sidecar(res.stdout.toString());
+    if (digest == null) {
+      throw FfmpegException(
+        'Unexpected SHA-256 tool output for ${p.basename(file.path)}.',
+      );
+    }
+    return digest;
+  }
+
+  Future<void> _verifyRemoteSha256({
+    required String resolvedUrl,
+    required File file,
+  }) async {
+    _checkStopState();
+    if (!resolvedUrl.startsWith('http://') &&
+        !resolvedUrl.startsWith('https://')) {
+      throw FfmpegException(
+        'Cannot verify SHA-256 checksum for ${p.basename(file.path)} (missing resolved download URL).',
+      );
+    }
+
+    final shaUrl = '$resolvedUrl.sha256';
+    final client = HttpClient()
+      ..userAgent = 'Hettat/1.1'
+      ..connectionTimeout = const Duration(seconds: 15);
+    _activeClient = client;
+
+    String sidecarBody;
+    try {
+      final req = await client.getUrl(Uri.parse(shaUrl));
+      req.followRedirects = true;
+      req.maxRedirects = 8;
+      final resp = await req.close();
+      if (resp.statusCode != HttpStatus.ok) {
+        await resp.drain<void>();
+        throw FfmpegException(
+          'Failed to fetch SHA-256 checksum for ${p.basename(file.path)} (HTTP ${resp.statusCode}).',
+        );
+      }
+      sidecarBody = await resp.transform(utf8.decoder).join();
+    } finally {
+      client.close(force: true);
+      if (identical(_activeClient, client)) {
+        _activeClient = null;
+      }
+    }
+
+    final expected = parseSha256Sidecar(sidecarBody);
+    if (expected == null) {
+      throw FfmpegException(
+        'Invalid SHA-256 checksum response for ${p.basename(file.path)}.',
+      );
+    }
+
+    final actual = await computeFileSha256(file);
+    if (actual != expected) {
+      throw FfmpegException(
+        'SHA-256 checksum mismatch for ${p.basename(file.path)}. Please retry the download.',
+      );
+    }
+  }
+
+  /// Downloads [url] to [destination] with HTTP Range resume, ETag/`If-Range`
+  /// and resolved-redirect validation, returning the final resolved download URL.
+  Future<String> _downloadFile({
     required String url,
     required File destination,
     required double progressStart,
@@ -382,9 +574,24 @@ class FfmpegDownloader {
   }) async {
     _checkStopState();
     final doneMarker = File('${destination.path}.done');
+    final totalMarker = File('${destination.path}.total');
+    final urlMarker = File('${destination.path}.url');
+    final etagMarker = File('${destination.path}.etag');
+
     if (await doneMarker.exists() && await destination.exists()) {
-      onProgress(progressEnd, '$label complete');
-      return;
+      String? savedUrl;
+      if (await urlMarker.exists()) {
+        try {
+          final raw = (await urlMarker.readAsString()).trim();
+          if (raw.isNotEmpty) savedUrl = raw;
+        } catch (_) {}
+      }
+      if (savedUrl != null) {
+        onProgress(progressEnd, '$label complete');
+        return savedUrl;
+      }
+      // Missing resolved URL metadata from an older cache; re-fetch cleanly.
+      await _safeDeleteFile(doneMarker);
     }
 
     var existingBytes = 0;
@@ -392,27 +599,61 @@ class FfmpegDownloader {
       existingBytes = await destination.length();
     }
 
-    final client = HttpClient()..userAgent = 'Hettat/1.0';
+    String? savedUrl;
+    String? savedValidator;
+    if (existingBytes > 0) {
+      if (await urlMarker.exists()) {
+        try {
+          final raw = (await urlMarker.readAsString()).trim();
+          if (raw.isNotEmpty) savedUrl = raw;
+        } catch (_) {}
+      }
+      if (await etagMarker.exists()) {
+        try {
+          final raw = (await etagMarker.readAsString()).trim();
+          if (raw.isNotEmpty) savedValidator = raw;
+        } catch (_) {}
+      }
+    }
+
+    final client = HttpClient()..userAgent = 'Hettat/1.1';
     _activeClient = client;
 
     try {
-      var request = await client.getUrl(Uri.parse(url));
+      final initialUri = Uri.parse(url);
+      var request = await client.getUrl(initialUri);
       request.followRedirects = true;
       request.maxRedirects = 8;
       if (existingBytes > 0) {
         request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existingBytes-');
+        if (savedValidator != null && savedValidator.isNotEmpty) {
+          request.headers.set(HttpHeaders.ifRangeHeader, savedValidator);
+        }
       }
       var response = await request.close();
+      var finalUrl = resolveFinalUri(initialUri, response.redirects).toString();
 
-      // If Range is not satisfiable (e.g. file changed on server), restart cleanly.
-      if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
-          existingBytes > 0) {
+      final redirectTargetChanged = existingBytes > 0 &&
+          response.statusCode == HttpStatus.partialContent &&
+          savedUrl != null &&
+          savedUrl != finalUrl;
+
+      // Restart from byte 0 if Range is unsatisfiable OR if a floating `latest`
+      // redirect now points to a newer upstream release archive.
+      if ((response.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
+              existingBytes > 0) ||
+          redirectTargetChanged) {
         await response.drain<void>();
         existingBytes = 0;
-        request = await client.getUrl(Uri.parse(url));
+        await _safeDeleteFile(totalMarker);
+        await _safeDeleteFile(urlMarker);
+        await _safeDeleteFile(etagMarker);
+
+        request = await client.getUrl(initialUri);
         request.followRedirects = true;
         request.maxRedirects = 8;
         response = await request.close();
+        finalUrl = resolveFinalUri(initialUri, response.redirects).toString();
       }
 
       if (response.statusCode != HttpStatus.ok &&
@@ -422,9 +663,24 @@ class FfmpegDownloader {
         );
       }
 
-      final isResumed = response.statusCode == HttpStatus.partialContent &&
-          existingBytes > 0;
+      final isResumed =
+          response.statusCode == HttpStatus.partialContent && existingBytes > 0;
       var receivedBytes = isResumed ? existingBytes : 0;
+
+      if (!isResumed) {
+        try {
+          await urlMarker.writeAsString(finalUrl);
+        } catch (_) {}
+        final validator = response.headers.value(HttpHeaders.etagHeader) ??
+            response.headers.value(HttpHeaders.lastModifiedHeader);
+        if (validator != null && validator.trim().isNotEmpty) {
+          try {
+            await etagMarker.writeAsString(validator.trim());
+          } catch (_) {}
+        } else {
+          await _safeDeleteFile(etagMarker);
+        }
+      }
 
       int totalBytes = -1;
       if (isResumed) {
@@ -440,8 +696,7 @@ class FfmpegDownloader {
 
       if (totalBytes > 0) {
         try {
-          await File('${destination.path}.total')
-              .writeAsString('$totalBytes');
+          await totalMarker.writeAsString('$totalBytes');
         } catch (_) {}
       }
 
@@ -482,6 +737,7 @@ class FfmpegDownloader {
 
       await doneMarker.writeAsString('ok');
       onProgress(progressEnd, '$label complete');
+      return finalUrl;
     } on DownloadPausedException {
       rethrow;
     } on OperationCancelledException {
@@ -579,6 +835,14 @@ class FfmpegDownloader {
     if (_isCancelled) {
       throw const OperationCancelledException();
     }
+  }
+
+  static Future<void> _safeDeleteFile(File file) async {
+    try {
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
   }
 
   static Future<void> _safeDeleteDir(Directory dir) async {

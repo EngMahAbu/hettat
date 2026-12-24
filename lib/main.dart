@@ -35,8 +35,8 @@ Future<void> main() async {
           child: HettatApp(viewModel: viewModel),
         ),
       );
-      // Run after the first frame so native platform channels (e.g. Windows
-      // DWM & Linux GTK window_theme) are guaranteed to be registered.
+      // Run after the first frame so native platform channels (Windows DWM,
+      // Linux GTK, and macOS NSWindow window_theme) are guaranteed registered.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         viewModel.init();
       });

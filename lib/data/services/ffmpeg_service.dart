@@ -64,10 +64,11 @@ class FfmpegService {
     return Directory(p.join(home, '.local', 'share', 'hettat', 'bin'));
   }
 
-  /// Resolves a binary by checking alongside the app executable first
-  /// (bundled/installer builds), then Hettat's managed bin folder, then
-  /// common OS package-manager directories, then falling back to PATH.
-  String resolveBinary(String baseName) {
+  /// Returns ordered candidate paths for [baseName] (`ffmpeg` or `ffprobe`):
+  /// alongside the app executable / `.app` Resources first, then Hettat's
+  /// managed `bin` folder, then common OS package-manager directories, and
+  /// finally bare `exeName` for `PATH` lookup.
+  List<String> resolveBinaryCandidates(String baseName) {
     final exeName = Platform.isWindows ? '$baseName.exe' : baseName;
     final candidates = <String>[];
 
@@ -78,7 +79,10 @@ class FfmpegService {
         p.join(appDir, 'bin', exeName),
       ]);
       if (Platform.isMacOS) {
-        candidates.add(p.normalize(p.join(appDir, '..', 'Resources', exeName)));
+        candidates.addAll([
+          p.normalize(p.join(appDir, '..', 'Resources', exeName)),
+          p.normalize(p.join(appDir, '..', 'Resources', 'bin', exeName)),
+        ]);
       }
     } catch (_) {
       // Ignore executable lookup errors.
@@ -113,13 +117,20 @@ class FfmpegService {
       ]);
     }
 
+    final existing = <String>[];
+    final seen = <String>{};
     for (final candidate in candidates) {
-      if (File(candidate).existsSync()) {
-        return candidate;
+      if (seen.add(candidate) && File(candidate).existsSync()) {
+        existing.add(candidate);
       }
     }
-    return exeName;
+    existing.add(exeName);
+    return existing;
   }
+
+  /// Resolves the highest-priority existing binary path, falling back to `PATH`.
+  String resolveBinary(String baseName) =>
+      resolveBinaryCandidates(baseName).first;
 
   /// On Windows, queries the live User + Machine PATH from the Registry so
   /// newly installed tools (e.g. via `winget install ffmpeg`) are detected
@@ -155,10 +166,13 @@ class FfmpegService {
     return null;
   }
 
-  /// Checks whether both `ffmpeg` and `ffprobe` are runnable.
+  /// Checks whether both `ffmpeg` and `ffprobe` are runnable, falling through
+  /// candidate paths if an earlier binary fails to execute.
   Future<ToolAvailability> checkAvailability() async {
-    var ffmpegBin = resolveBinary('ffmpeg');
-    var ffprobeBin = resolveBinary('ffprobe');
+    final ffmpegCandidates = resolveBinaryCandidates('ffmpeg');
+    final ffprobeCandidates = resolveBinaryCandidates('ffprobe');
+    var ffmpegBin = ffmpegCandidates.first;
+    var ffprobeBin = ffprobeCandidates.first;
 
     bool ffmpegOk = false;
     bool ffprobeOk = false;
@@ -176,7 +190,6 @@ class FfmpegService {
         }
         return true;
       }
-      errors.add('ffmpeg exited with code ${res.exitCode}');
       return false;
     }
 
@@ -187,38 +200,59 @@ class FfmpegService {
         _cachedFfprobePath = bin;
         return true;
       }
-      errors.add('ffprobe exited with code ${res.exitCode}');
       return false;
     }
 
-    try {
-      ffmpegOk = await probeFfmpeg(ffmpegBin);
-    } catch (e) {
+    Object? lastFfmpegErr;
+    for (final candidate in ffmpegCandidates) {
+      try {
+        if (await probeFfmpeg(candidate)) {
+          ffmpegOk = true;
+          break;
+        }
+        lastFfmpegErr = 'exited with non-zero status at $candidate';
+      } catch (e) {
+        lastFfmpegErr = e;
+      }
+    }
+    if (!ffmpegOk) {
       final livePath = await _findInLiveWindowsPath('ffmpeg.exe');
       if (livePath != null) {
         try {
           ffmpegOk = await probeFfmpeg(livePath);
         } catch (e2) {
-          errors.add('ffmpeg not runnable at $livePath ($e2)');
+          lastFfmpegErr = e2;
         }
-      } else {
-        errors.add('ffmpeg not found on PATH or next to app ($e)');
       }
     }
+    if (!ffmpegOk) {
+      errors.add('ffmpeg not found or not runnable ($lastFfmpegErr)');
+    }
 
-    try {
-      ffprobeOk = await probeFfprobe(ffprobeBin);
-    } catch (e) {
+    Object? lastFfprobeErr;
+    for (final candidate in ffprobeCandidates) {
+      try {
+        if (await probeFfprobe(candidate)) {
+          ffprobeOk = true;
+          break;
+        }
+        lastFfprobeErr = 'exited with non-zero status at $candidate';
+      } catch (e) {
+        lastFfprobeErr = e;
+      }
+    }
+    if (!ffprobeOk) {
       final livePath = await _findInLiveWindowsPath('ffprobe.exe');
       if (livePath != null) {
         try {
           ffprobeOk = await probeFfprobe(livePath);
         } catch (e2) {
-          errors.add('ffprobe not runnable at $livePath ($e2)');
+          lastFfprobeErr = e2;
         }
-      } else {
-        errors.add('ffprobe not found on PATH or next to app ($e)');
       }
+    }
+    if (!ffprobeOk) {
+      errors.add('ffprobe not found or not runnable ($lastFfprobeErr)');
     }
 
     return ToolAvailability(
@@ -536,6 +570,33 @@ class FfmpegService {
     _activeProcess?.kill(ProcessSignal.sigterm);
   }
 
+  /// Parses available bytes from POSIX `df -P` stdout (`-B1` on Linux with
+  /// [blockSize] = 1, or `-k` on macOS with [blockSize] = 1024).
+  ///
+  /// Anchors on the `<N>%` capacity token so filesystem identifiers or mount
+  /// paths containing spaces (e.g. `map auto_home` or SMB shares) never shift
+  /// column indices.
+  static int? parseDfAvailableBytes(
+    String stdoutText, {
+    required int blockSize,
+  }) {
+    final lines = LineSplitter.split(stdoutText)
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.length < 2) return null;
+    final tokens = lines[1].split(RegExp(r'\s+'));
+    final capacityIdx =
+        tokens.indexWhere((t) => RegExp(r'^\d+%$').hasMatch(t));
+    if (capacityIdx >= 2) {
+      final availBlocks = int.tryParse(tokens[capacityIdx - 1]);
+      if (availBlocks != null && availBlocks >= 0) {
+        return availBlocks * blockSize;
+      }
+    }
+    return null;
+  }
+
   /// Returns available free bytes on the filesystem containing [directoryPath],
   /// or `null` if it cannot be determined.
   Future<int?> getAvailableDiskSpaceBytes(String directoryPath) async {
@@ -550,22 +611,11 @@ class FfmpegService {
       if (Platform.isLinux) {
         final res = await Process.run('df', ['-B1', '-P', target.path]);
         if (res.exitCode != 0) return null;
-        final lines = LineSplitter.split(res.stdout.toString()).toList();
-        if (lines.length < 2) return null;
-        final cols = lines[1].trim().split(RegExp(r'\s+'));
-        if (cols.length >= 4) {
-          return int.tryParse(cols[3]);
-        }
+        return parseDfAvailableBytes(res.stdout.toString(), blockSize: 1);
       } else if (Platform.isMacOS) {
         final res = await Process.run('df', ['-k', '-P', target.path]);
         if (res.exitCode != 0) return null;
-        final lines = LineSplitter.split(res.stdout.toString()).toList();
-        if (lines.length < 2) return null;
-        final cols = lines[1].trim().split(RegExp(r'\s+'));
-        if (cols.length >= 4) {
-          final availKb = int.tryParse(cols[3]);
-          if (availKb != null) return availKb * 1024;
-        }
+        return parseDfAvailableBytes(res.stdout.toString(), blockSize: 1024);
       } else if (Platform.isWindows) {
         final root = p.rootPrefix(target.path);
         final drive = root.isNotEmpty ? root[0] : 'C';
@@ -586,11 +636,23 @@ class FfmpegService {
   /// Opens [directoryPath] in the OS file manager.
   Future<void> openDirectory(String directoryPath) async {
     if (Platform.isLinux) {
-      await Process.start('xdg-open', [directoryPath]);
+      await Process.start(
+        'xdg-open',
+        [directoryPath],
+        mode: ProcessStartMode.detached,
+      );
     } else if (Platform.isWindows) {
-      await Process.start('explorer', [directoryPath]);
+      await Process.start(
+        'explorer',
+        [directoryPath],
+        mode: ProcessStartMode.detached,
+      );
     } else if (Platform.isMacOS) {
-      await Process.start('open', [directoryPath]);
+      await Process.start(
+        'open',
+        [directoryPath],
+        mode: ProcessStartMode.detached,
+      );
     }
   }
 

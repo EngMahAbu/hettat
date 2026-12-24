@@ -103,6 +103,13 @@ class SettingsDialog extends StatelessWidget {
                             'ffmpeg: ${tools!.ffmpegPath}',
                             style: theme.textTheme.labelSmall?.copyWith(
                               fontFamily: 'monospace',
+                              fontFamilyFallback: const [
+                                'SF Mono',
+                                'Menlo',
+                                'Consolas',
+                                'Liberation Mono',
+                                'Courier New',
+                              ],
                               color: scheme.onSurfaceVariant,
                             ),
                           ),
@@ -113,6 +120,13 @@ class SettingsDialog extends StatelessWidget {
                             'ffprobe: ${tools!.ffprobePath}',
                             style: theme.textTheme.labelSmall?.copyWith(
                               fontFamily: 'monospace',
+                              fontFamilyFallback: const [
+                                'SF Mono',
+                                'Menlo',
+                                'Consolas',
+                                'Liberation Mono',
+                                'Courier New',
+                              ],
                               color: scheme.onSurfaceVariant,
                             ),
                           ),

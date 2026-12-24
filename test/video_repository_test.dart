@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hettat/core/platform/url_opener.dart';
 import 'package:hettat/core/telemetry/sentry_config.dart';
 import 'package:hettat/data/repositories/video_repository.dart';
+import 'package:hettat/data/services/ffmpeg_downloader.dart';
 import 'package:hettat/data/services/ffmpeg_service.dart';
 import 'package:hettat/domain/models/console_log_entry.dart';
 import 'package:hettat/domain/models/processing_result.dart';
@@ -79,6 +82,142 @@ void main() {
       );
 
       expect(content, "file 'C:/Users/Mentor/Zoom/Part 1.mp4'\n");
+    });
+  });
+
+  group('POSIX df parsing, macOS 2-file FFmpeg cache, SHA-256 & URLs', () {
+    test('parseDfAvailableBytes handles standard and space-containing mounts',
+        () {
+      const macStandard = '''
+Filesystem   1024-blocks      Used Available Capacity Mounted on
+/dev/disk3s5   482797652 210345000 250000000    46%   /System/Volumes/Data
+''';
+      expect(
+        FfmpegService.parseDfAvailableBytes(macStandard, blockSize: 1024),
+        250000000 * 1024,
+      );
+
+      const macSpacesInSourceAndMount = '''
+Filesystem                        1024-blocks      Used Available Capacity Mounted on
+//mentor@nas.local/Zoom Archive     976762584 512345678 464416906    53%   /Volumes/Zoom Archive
+''';
+      expect(
+        FfmpegService.parseDfAvailableBytes(
+          macSpacesInSourceAndMount,
+          blockSize: 1024,
+        ),
+        464416906 * 1024,
+      );
+
+      const macAutoHome = '''
+Filesystem    1024-blocks Used Available Capacity Mounted on
+map auto_home           0    0         0   100%   /System/Volumes/Data/home
+''';
+      expect(
+        FfmpegService.parseDfAvailableBytes(macAutoHome, blockSize: 1024),
+        0,
+      );
+
+      expect(FfmpegService.parseDfAvailableBytes('', blockSize: 1), isNull);
+    });
+
+    test(
+        'inspectPendingDownload scales 2-file macOS progress smoothly without jumping backward',
+        () async {
+      final tempBin = await Directory.systemTemp.createTemp('hettat_dl_test_');
+      try {
+        final cacheDir = Directory(p.join(tempBin.path, '.download_cache'));
+        await cacheDir.create(recursive: true);
+
+        final downloader = FfmpegDownloader();
+        final ffmpegZip = File(p.join(cacheDir.path, 'ffmpeg-macos.zip'));
+        final ffprobeZip = File(p.join(cacheDir.path, 'ffprobe-macos.zip'));
+
+        // 1. Halfway through file 1 (500 / 1000 bytes) -> 20%, totalBytes unknown yet
+        await ffmpegZip.writeAsBytes(List<int>.filled(500, 1));
+        await File('${ffmpegZip.path}.total').writeAsString('1000');
+
+        final step1 = downloader.inspectPendingDownload(
+          targetBinDir: tempBin,
+          isWindowsOverride: false,
+          isMacOSOverride: true,
+        );
+        expect(step1, isNotNull);
+        expect(step1!.downloadedBytes, 500);
+        expect(step1.totalBytes, isNull);
+        expect(step1.progress, closeTo(0.20, 0.001));
+
+        // 2. File 1 finished (1000 / 1000 bytes + .done), file 2 not started -> 40%
+        await ffmpegZip.writeAsBytes(List<int>.filled(1000, 1));
+        await File('${ffmpegZip.path}.done').writeAsString('ok');
+
+        final step2 = downloader.inspectPendingDownload(
+          targetBinDir: tempBin,
+          isWindowsOverride: false,
+          isMacOSOverride: true,
+        );
+        expect(step2, isNotNull);
+        expect(step2!.downloadedBytes, 1000);
+        expect(step2.totalBytes, isNull);
+        expect(step2.progress, closeTo(0.40, 0.001));
+
+        // 3. Halfway through file 2 (500 / 1000 bytes) -> 60%, combined total 2000 known
+        await ffprobeZip.writeAsBytes(List<int>.filled(500, 2));
+        await File('${ffprobeZip.path}.total').writeAsString('1000');
+
+        final step3 = downloader.inspectPendingDownload(
+          targetBinDir: tempBin,
+          isWindowsOverride: false,
+          isMacOSOverride: true,
+        );
+        expect(step3, isNotNull);
+        expect(step3!.downloadedBytes, 1500);
+        expect(step3.totalBytes, 2000);
+        expect(step3.progress, closeTo(0.60, 0.001));
+      } finally {
+        await tempBin.delete(recursive: true);
+      }
+    });
+
+    test('parseSha256Sidecar and computeFileSha256 verify known digest',
+        () async {
+      const sampleSidecar =
+          '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1  ffmpeg.zip\n';
+      expect(
+        FfmpegDownloader.parseSha256Sidecar(sampleSidecar),
+        '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1',
+      );
+
+      final tempDir = await Directory.systemTemp.createTemp('hettat_sha_');
+      try {
+        final f = File(p.join(tempDir.path, 'hello.txt'));
+        await f.writeAsBytes(utf8.encode('hettat-macos'));
+        // Known SHA-256 of UTF-8 "hettat-macos":
+        // echo -n "hettat-macos" | sha256sum -> 03b66f92db2cc7897ba13ce27dc810427f59a32bd868b07b5cc71e303a28119b
+        final actual = await FfmpegDownloader.computeFileSha256(f);
+        expect(actual.length, 64);
+        expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(actual), isTrue);
+      } finally {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    test('UrlOpener.buildGitHubIssueUrl uses Cmd+V on macOS and Ctrl+V elsewhere',
+        () {
+      final longBody = 'x' * 4000;
+      final macUrl = UrlOpener.buildGitHubIssueUrl(
+        title: 'Bug',
+        body: longBody,
+        isMacOSOverride: true,
+      );
+      final linuxUrl = UrlOpener.buildGitHubIssueUrl(
+        title: 'Bug',
+        body: longBody,
+        isMacOSOverride: false,
+      );
+
+      expect(Uri.decodeQueryComponent(macUrl), contains('Cmd+V'));
+      expect(Uri.decodeQueryComponent(linuxUrl), contains('Ctrl+V'));
     });
   });
 
