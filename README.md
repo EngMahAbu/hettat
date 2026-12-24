@@ -23,7 +23,10 @@ Pre-built binaries are published on the [GitHub Releases](https://github.com/Eng
   - `hettat-windows-x64-with-ffmpeg-vX.Y.Z.zip` — portable archive with FFmpeg bundled.
   - `hettat-windows-x64-vX.Y.Z.zip` — lightweight portable archive (uses system FFmpeg, or click **Download FFmpeg** inside Settings).
 - **Linux (x64):** `hettat-linux-x64-vX.Y.Z.tar.gz` — uses system FFmpeg (`sudo dnf install ffmpeg` / `sudo apt install ffmpeg`) or click **Download FFmpeg** inside Settings.
-- **macOS (Apple Silicon — Experimental):** `hettat-macos-arm64-vX.Y.Z.zip` — extract `Hettat.app` to `/Applications`; uses Homebrew FFmpeg (`brew install ffmpeg`) or click **Download FFmpeg** inside Settings. *(Unsigned experimental build — see [Running on macOS (Experimental)](#running-on-macos-experimental) below.)*
+- **macOS (Universal — Experimental):**
+  - `hettat-macos-universal-vX.Y.Z.dmg` *(Recommended)* — disk image for Apple Silicon (`arm64`) and Intel (`x86_64`) Macs; open and drag `Hettat.app` into `Applications`.
+  - `hettat-macos-universal-vX.Y.Z.zip` *(Portable)* — portable `Hettat.app` bundle archive.
+  - Uses Homebrew FFmpeg (`brew install ffmpeg`) or click **Download FFmpeg** inside Settings. *(Unsigned experimental build — see [Running on macOS (Experimental)](#running-on-macos-experimental) below.)*
 
 ## Running on Fedora Linux
 
@@ -48,19 +51,21 @@ To make a portable Windows build zero-setup, place `ffmpeg.exe` and `ffprobe.exe
 
 ## Running on macOS (Experimental)
 
-macOS support (`arm64` / Apple Silicon, macOS 12.0+) is currently **experimental** — built automatically on GitHub Actions without Apple Developer code-signing/notarization.
+macOS support (macOS 12.0+ Monterey or newer) is currently **experimental** — built automatically on GitHub Actions without Apple Developer code-signing/notarization.
+
+> **Why Universal (`arm64` + `x86_64`)?** Hettat currently ships a single Universal macOS binary supporting both Apple Silicon and Intel Macs because the compressed bundle is lightweight (~22 MB). If bundled assets or dependencies increase the archive size significantly in the future, macOS releases will be split into separate `arm64` and `x64` packages.
 
 ### First-Launch Gatekeeper Bypass
-Because `Hettat.app` is unsigned (ad-hoc signed only), macOS Gatekeeper blocks the first launch with an *"unidentified developer"* or *"cannot be verified"* warning. After dragging `Hettat.app` into `/Applications`, allow it once using either method:
+Because `Hettat.app` is unsigned (ad-hoc signed only), macOS Gatekeeper blocks the first launch with an *"unidentified developer"*, *"cannot be verified"*, or *"damaged"* warning. After dragging `Hettat.app` into `/Applications` (especially from the read-only `.dmg`), allow it once using either method:
 
-- **Option 1 — Terminal (recommended):**
+- **Option 1 — Terminal (recommended, works across all macOS versions):**
   ```bash
   xattr -cr /Applications/Hettat.app
   ```
 - **Option 2 — System Settings:** Try opening `Hettat.app` once, dismiss the prompt, then open **System Settings → Privacy & Security** and click **Open Anyway**.
 
 ### FFmpeg Setup & Building from Source
-Hettat automatically detects FFmpeg from Homebrew (`/opt/homebrew/bin` or `/usr/local/bin`), MacPorts (`/opt/local/bin`), or its built-in 1-click **Download FFmpeg** installer in Settings (`~/Library/Application Support/Hettat/bin`).
+Hettat automatically detects FFmpeg from Homebrew (`/opt/homebrew/bin` on Apple Silicon, `/usr/local/bin` on Intel), MacPorts (`/opt/local/bin`), or its built-in 1-click **Download FFmpeg** installer in Settings (`~/Library/Application Support/Hettat/bin`, verified against upstream SHA-256 checksums).
 
 To build from source on a Mac with Flutter and Xcode installed:
 ```bash

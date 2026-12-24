@@ -3,7 +3,7 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   private var themeChannel: FlutterMethodChannel?
-  private var themeObserver: NSObjectProtocol?
+  private var themeObservation: NSKeyValueObservation?
 
   private static func isSystemDark() -> Bool {
     let match = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
@@ -29,6 +29,10 @@ class MainFlutterWindow: NSWindow {
       case "setDarkTheme":
         if let isDark = call.arguments as? Bool {
           self?.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        } else {
+          // ThemeMode.system: clear explicit override so NSWindow & FlutterViewController
+          // inherit NSApplication.shared.effectiveAppearance natively.
+          self?.appearance = nil
         }
         result(nil)
       case "getSystemDarkMode":
@@ -38,12 +42,27 @@ class MainFlutterWindow: NSWindow {
       }
     }
 
-    self.themeObserver = DistributedNotificationCenter.default().addObserver(
-      forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      self?.themeChannel?.invokeMethod("onSystemThemeChanged", arguments: Self.isSystemDark())
+    // Observe NSApplication.effectiveAppearance via KVO so callbacks fire after
+    // AppKit updates the effective appearance (including scheduled Auto switches).
+    self.themeObservation = NSApplication.shared.observe(
+      \.effectiveAppearance,
+      options: [.new]
+    ) { [weak self] _, _ in
+      DispatchQueue.main.async {
+        self?.themeChannel?.invokeMethod("onSystemThemeChanged", arguments: Self.isSystemDark())
+      }
+    }
+
+    // Wire the macOS Application menu "Settings…" (Cmd+,) item once nib setup finishes.
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self,
+            let appMenu = NSApplication.shared.mainMenu?.items.first?.submenu,
+            let settingsItem = appMenu.items.first(where: { $0.keyEquivalent == "," }) else {
+        return
+      }
+      settingsItem.title = "Settings…"
+      settingsItem.target = self
+      settingsItem.action = #selector(self.handleOpenSettingsMenu(_:))
     }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
@@ -51,9 +70,11 @@ class MainFlutterWindow: NSWindow {
     super.awakeFromNib()
   }
 
+  @objc private func handleOpenSettingsMenu(_ sender: Any?) {
+    themeChannel?.invokeMethod("openSettings", arguments: nil)
+  }
+
   deinit {
-    if let observer = themeObserver {
-      DistributedNotificationCenter.default().removeObserver(observer)
-    }
+    themeObservation?.invalidate()
   }
 }

@@ -118,6 +118,13 @@ class _ConsoleDrawerState extends State<ConsoleDrawer> {
         TextSpan(
           style: const TextStyle(
             fontFamily: 'monospace',
+            fontFamilyFallback: [
+              'SF Mono',
+              'Menlo',
+              'Consolas',
+              'Liberation Mono',
+              'Courier New',
+            ],
             fontSize: 12,
             height: 1.35,
           ),
@@ -331,6 +338,13 @@ class _ConsoleDrawerState extends State<ConsoleDrawer> {
                                 'No output yet. Commands and FFmpeg logs appear here.',
                                 style: TextStyle(
                                   fontFamily: 'monospace',
+                                  fontFamilyFallback: const [
+                                    'SF Mono',
+                                    'Menlo',
+                                    'Consolas',
+                                    'Liberation Mono',
+                                    'Courier New',
+                                  ],
                                   fontSize: 12,
                                   color: iconColor,
                                 ),

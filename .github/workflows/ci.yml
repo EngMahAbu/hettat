@@ -113,7 +113,7 @@ jobs:
           retention-days: 7
 
   build-macos:
-    name: Build macOS (arm64)
+    name: Build macOS (Universal)
     runs-on: macos-latest
     needs: analyze-and-test
     steps:
@@ -133,24 +133,56 @@ jobs:
       - name: Build macOS release
         run: flutter build macos --release --no-tree-shake-icons
 
-      - name: Verify macOS app bundle & entitlements
+      - name: Verify macOS bundle, Universal slices & entitlements
         shell: bash
         run: |
           APP_PATH="build/macos/Build/Products/Release/Hettat.app"
-          test -x "$APP_PATH/Contents/MacOS/Hettat"
-          codesign --verify --deep --strict "$APP_PATH"
-          codesign -d --entitlements - "$APP_PATH"
+          BIN_PATH="$APP_PATH/Contents/MacOS/Hettat"
+          test -x "$BIN_PATH"
 
-      - name: Package macOS CI artifact
+          ARCHS="$(lipo -archs "$BIN_PATH")"
+          echo "Mach-O architectures: $ARCHS"
+          [[ "$ARCHS" == *"arm64"* && "$ARCHS" == *"x86_64"* ]]
+
+          codesign --verify --deep --strict "$APP_PATH"
+
+          ENT_PLIST="$RUNNER_TEMP/entitlements.plist"
+          codesign -d --entitlements :- "$APP_PATH" > "$ENT_PLIST"
+          SANDBOX="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$ENT_PLIST")"
+          NET_CLIENT="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.network.client' "$ENT_PLIST")"
+          echo "Entitlements: app-sandbox=$SANDBOX, network.client=$NET_CLIENT"
+          [[ "$SANDBOX" == "false" ]]
+          [[ "$NET_CLIENT" == "true" ]]
+
+      - name: Package & smoke-verify macOS ZIP and DMG
         shell: bash
         run: |
+          APP_PATH="build/macos/Build/Products/Release/Hettat.app"
           ditto -c -k --sequesterRsrc --keepParent \
-            "build/macos/Build/Products/Release/Hettat.app" \
-            "hettat-macos-arm64-ci.zip"
+            "$APP_PATH" \
+            "hettat-macos-universal-ci.zip"
+
+          DMG_STAGE="$RUNNER_TEMP/dmg_stage"
+          DMG_TEST="$RUNNER_TEMP/hettat-macos-universal-ci.dmg"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          ditto "$APP_PATH" "$DMG_STAGE/Hettat.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          DMG_OK=0
+          for attempt in 1 2 3; do
+            rm -f "$DMG_TEST"
+            if hdiutil create -volname "Hettat" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_TEST"; then
+              DMG_OK=1
+              break
+            fi
+            sleep 3
+          done
+          [[ "$DMG_OK" == "1" ]]
+          hdiutil verify "$DMG_TEST"
 
       - name: Upload macOS build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: hettat-macos-arm64-ci
-          path: hettat-macos-arm64-ci.zip
+          name: hettat-macos-universal-ci
+          path: hettat-macos-universal-ci.zip
           retention-days: 7

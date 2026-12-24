@@ -37,6 +37,8 @@ class VideoRepository {
 
   void pauseFfmpegDownload() => _ffmpegDownloader.pause();
 
+  void stopFfmpegDownloadForAppExit() => _ffmpegDownloader.stopForAppExit();
+
   void cancelFfmpegDownload() => _ffmpegDownloader.cancel();
 
   Future<VideoFile> probeVideo(String filePath) =>

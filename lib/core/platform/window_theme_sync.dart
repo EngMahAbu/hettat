@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 /// Syncs the native desktop window chrome (Linux GTK3 header bar, Windows DWM
-/// title bar, macOS NSWindow appearance) with Flutter's theme and listens for
-/// live OS color-scheme changes.
+/// title bar, macOS NSWindow appearance) with Flutter's theme, listens for live
+/// OS color-scheme changes, and receives native macOS menu commands (`⌘,`).
 class WindowThemeSync {
   WindowThemeSync._();
 
@@ -13,19 +13,48 @@ class WindowThemeSync {
   static bool get _isSupported =>
       Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
-  static void listenSystemThemeChanges(void Function(bool isDark) onChanged) {
-    if (!_isSupported) return;
+  static bool _handlerAttached = false;
+  static void Function(bool isDark)? _onSystemThemeChanged;
+  static void Function()? _onOpenSettings;
+
+  static void _ensureHandlerAttached() {
+    if (!_isSupported || _handlerAttached) return;
+    _handlerAttached = true;
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'onSystemThemeChanged' && call.arguments is bool) {
-        onChanged(call.arguments as bool);
+      switch (call.method) {
+        case 'onSystemThemeChanged':
+          if (call.arguments is bool) {
+            _onSystemThemeChanged?.call(call.arguments as bool);
+          }
+        case 'openSettings':
+          _onOpenSettings?.call();
       }
     });
   }
 
-  static Future<void> setDarkTheme(bool isDark) async {
+  static void listenSystemThemeChanges(void Function(bool isDark) onChanged) {
+    _onSystemThemeChanged = onChanged;
+    _ensureHandlerAttached();
+  }
+
+  static void listenOpenSettings(void Function()? onOpenSettings) {
+    _onOpenSettings = onOpenSettings;
+    if (onOpenSettings != null) {
+      _ensureHandlerAttached();
+    }
+  }
+
+  static Future<void> setDarkTheme(
+    bool effectiveIsDark, {
+    bool isSystemMode = false,
+  }) async {
     if (!_isSupported) return;
+    // On macOS, passing `null` in System mode clears `NSWindow.appearance` so
+    // the window, sheets, and FlutterViewController inherit live AppKit changes.
+    final Object? argument =
+        (Platform.isMacOS && isSystemMode) ? null : effectiveIsDark;
     try {
-      await _channel.invokeMethod<void>('setDarkTheme', isDark);
+      await _channel.invokeMethod<void>('setDarkTheme', argument);
     } on MissingPluginException {
       // Ignored in unit/widget tests where native runner isn't attached.
     } catch (_) {
