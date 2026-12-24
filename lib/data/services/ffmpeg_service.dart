@@ -169,6 +169,8 @@ class FfmpegService {
   /// Checks whether both `ffmpeg` and `ffprobe` are runnable, falling through
   /// candidate paths if an earlier binary fails to execute.
   Future<ToolAvailability> checkAvailability() async {
+    _cachedFfmpegPath = null;
+    _cachedFfprobePath = null;
     final ffmpegCandidates = resolveBinaryCandidates('ffmpeg');
     final ffprobeCandidates = resolveBinaryCandidates('ffprobe');
     var ffmpegBin = ffmpegCandidates.first;

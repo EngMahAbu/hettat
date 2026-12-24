@@ -154,12 +154,31 @@ jobs:
           [[ "$SANDBOX" == "false" ]]
           [[ "$NET_CLIENT" == "true" ]]
 
-      - name: Package macOS CI artifact
+      - name: Package & smoke-verify macOS ZIP and DMG
         shell: bash
         run: |
+          APP_PATH="build/macos/Build/Products/Release/Hettat.app"
           ditto -c -k --sequesterRsrc --keepParent \
-            "build/macos/Build/Products/Release/Hettat.app" \
+            "$APP_PATH" \
             "hettat-macos-universal-ci.zip"
+
+          DMG_STAGE="$RUNNER_TEMP/dmg_stage"
+          DMG_TEST="$RUNNER_TEMP/hettat-macos-universal-ci.dmg"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          ditto "$APP_PATH" "$DMG_STAGE/Hettat.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          DMG_OK=0
+          for attempt in 1 2 3; do
+            rm -f "$DMG_TEST"
+            if hdiutil create -volname "Hettat" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_TEST"; then
+              DMG_OK=1
+              break
+            fi
+            sleep 3
+          done
+          [[ "$DMG_OK" == "1" ]]
+          hdiutil verify "$DMG_TEST"
 
       - name: Upload macOS build artifact
         uses: actions/upload-artifact@v7

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/utils/formatters.dart';
@@ -398,7 +399,6 @@ class FfmpegDownloader {
     );
 
     _checkStopState();
-    _invalidateCacheOnFailure = true;
     onProgress(0.83, 'Verifying SHA-256 checksums...');
     onLog(LogLevel.info, 'Verifying FFmpeg archive SHA-256 checksums...');
     await _verifyRemoteSha256(
@@ -411,6 +411,7 @@ class FfmpegDownloader {
     );
 
     _checkStopState();
+    _invalidateCacheOnFailure = true;
     await _safeDeleteDir(extractDir);
     await extractDir.create(recursive: true);
     onProgress(0.88, 'Extracting ffmpeg & ffprobe...');
@@ -509,6 +510,13 @@ class FfmpegDownloader {
     return digest;
   }
 
+  /// Builds the `.sha256` sidecar URI for [resolvedUrl], preserving any query
+  /// parameters if a mirror or CDN attaches them.
+  static Uri buildSha256SidecarUri(String resolvedUrl) {
+    final parsed = Uri.parse(resolvedUrl);
+    return parsed.replace(path: '${parsed.path}.sha256');
+  }
+
   Future<void> _verifyRemoteSha256({
     required String resolvedUrl,
     required File file,
@@ -521,7 +529,7 @@ class FfmpegDownloader {
       );
     }
 
-    final shaUrl = '$resolvedUrl.sha256';
+    final shaUri = buildSha256SidecarUri(resolvedUrl);
     final client = HttpClient()
       ..userAgent = 'Hettat/1.1'
       ..connectionTimeout = const Duration(seconds: 15);
@@ -529,7 +537,7 @@ class FfmpegDownloader {
 
     String sidecarBody;
     try {
-      final req = await client.getUrl(Uri.parse(shaUrl));
+      final req = await client.getUrl(shaUri);
       req.followRedirects = true;
       req.maxRedirects = 8;
       final resp = await req.close();
@@ -540,6 +548,21 @@ class FfmpegDownloader {
         );
       }
       sidecarBody = await resp.transform(utf8.decoder).join();
+    } on DownloadPausedException {
+      rethrow;
+    } on OperationCancelledException {
+      rethrow;
+    } catch (e) {
+      if (_isPaused) {
+        throw const DownloadPausedException();
+      }
+      if (_isCancelled) {
+        throw const OperationCancelledException();
+      }
+      if (e is FfmpegException) rethrow;
+      throw FfmpegException(
+        'Failed to fetch SHA-256 checksum for ${p.basename(file.path)}: $e',
+      );
     } finally {
       client.close(force: true);
       if (identical(_activeClient, client)) {
@@ -556,6 +579,8 @@ class FfmpegDownloader {
 
     final actual = await computeFileSha256(file);
     if (actual != expected) {
+      // Actual archive corruption: mark cache invalid so retry downloads fresh.
+      _invalidateCacheOnFailure = true;
       throw FfmpegException(
         'SHA-256 checksum mismatch for ${p.basename(file.path)}. Please retry the download.',
       );
@@ -614,9 +639,16 @@ class FfmpegDownloader {
           if (raw.isNotEmpty) savedValidator = raw;
         } catch (_) {}
       }
+      // Legacy partial cache without `.url` metadata: restart cleanly so `.url`
+      // is recorded for cross-release checks and `.sha256` verification.
+      if (savedUrl == null) {
+        existingBytes = 0;
+        await _safeDeleteFile(totalMarker);
+        await _safeDeleteFile(etagMarker);
+      }
     }
 
-    final client = HttpClient()..userAgent = 'Hettat/1.1';
+    var client = HttpClient()..userAgent = 'Hettat/1.1';
     _activeClient = client;
 
     try {
@@ -633,6 +665,9 @@ class FfmpegDownloader {
       var response = await request.close();
       var finalUrl = resolveFinalUri(initialUri, response.redirects).toString();
 
+      final isUnsatisfiable =
+          response.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
+              existingBytes > 0;
       final redirectTargetChanged = existingBytes > 0 &&
           response.statusCode == HttpStatus.partialContent &&
           savedUrl != null &&
@@ -640,10 +675,15 @@ class FfmpegDownloader {
 
       // Restart from byte 0 if Range is unsatisfiable OR if a floating `latest`
       // redirect now points to a newer upstream release archive.
-      if ((response.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
-              existingBytes > 0) ||
-          redirectTargetChanged) {
-        await response.drain<void>();
+      if (isUnsatisfiable || redirectTargetChanged) {
+        if (isUnsatisfiable) {
+          await response.drain<void>();
+        } else {
+          // Abort immediately without downloading the huge stale `206` body.
+          client.close(force: true);
+          client = HttpClient()..userAgent = 'Hettat/1.1';
+          _activeClient = client;
+        }
         existingBytes = 0;
         await _safeDeleteFile(totalMarker);
         await _safeDeleteFile(urlMarker);
@@ -775,6 +815,9 @@ class FfmpegDownloader {
     final exitCode = await process.exitCode;
     _activeProcess = null;
 
+    if (_isPaused) {
+      throw const DownloadPausedException();
+    }
     if (_isCancelled) {
       throw const OperationCancelledException();
     }
@@ -783,6 +826,69 @@ class FfmpegDownloader {
         'Failed to extract FFmpeg archive: ${stderrText.trim()}',
         exitCode: exitCode,
       );
+    }
+  }
+
+  /// Test-only entrypoint running the macOS 2-archive download + `.sha256`
+  /// verification + cache-invalidation pipeline against custom local URLs.
+  @visibleForTesting
+  Future<void> downloadAndVerifyMacOSArchivesForTesting({
+    required Directory targetBinDir,
+    required String ffmpegUrl,
+    required String ffprobeUrl,
+    required DownloadProgressCallback onProgress,
+  }) async {
+    _isCancelled = false;
+    _isPaused = false;
+    _invalidateCacheOnFailure = false;
+    await targetBinDir.create(recursive: true);
+    final cacheDir = Directory(p.join(targetBinDir.path, '.download_cache'));
+    await cacheDir.create(recursive: true);
+    _activeCacheDir = cacheDir;
+
+    var shouldCleanCache = false;
+    try {
+      final ffmpegZip = File(p.join(cacheDir.path, 'ffmpeg-macos.zip'));
+      final ffprobeZip = File(p.join(cacheDir.path, 'ffprobe-macos.zip'));
+
+      final resolvedFfmpeg = await _downloadFile(
+        url: ffmpegUrl,
+        destination: ffmpegZip,
+        progressStart: 0.0,
+        progressEnd: 0.40,
+        label: 'Downloading ffmpeg',
+        onProgress: onProgress,
+      );
+      _checkStopState();
+      final resolvedFfprobe = await _downloadFile(
+        url: ffprobeUrl,
+        destination: ffprobeZip,
+        progressStart: 0.40,
+        progressEnd: 0.80,
+        label: 'Downloading ffprobe',
+        onProgress: onProgress,
+      );
+      _checkStopState();
+      await _verifyRemoteSha256(resolvedUrl: resolvedFfmpeg, file: ffmpegZip);
+      await _verifyRemoteSha256(resolvedUrl: resolvedFfprobe, file: ffprobeZip);
+      shouldCleanCache = true;
+    } on DownloadPausedException {
+      rethrow;
+    } catch (_) {
+      if (_isCancelled || _invalidateCacheOnFailure) {
+        shouldCleanCache = true;
+      }
+      rethrow;
+    } finally {
+      _activeClient?.close(force: true);
+      _activeClient = null;
+      _activeProcess = null;
+      if (shouldCleanCache) {
+        await _safeDeleteDir(cacheDir);
+        if (identical(_activeCacheDir, cacheDir)) {
+          _activeCacheDir = null;
+        }
+      }
     }
   }
 

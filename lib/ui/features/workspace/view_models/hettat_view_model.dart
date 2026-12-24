@@ -116,6 +116,7 @@ class HettatViewModel extends ChangeNotifier {
   ProcessingResult? get lastResult => _lastResult;
 
   Completer<void>? _activeOperationDone;
+  Completer<void>? _activeDownloadDone;
 
   // Console state (hidden by default)
   final List<ConsoleLogEntry> _logs = [];
@@ -252,6 +253,13 @@ class HettatViewModel extends ChangeNotifier {
         PlatformDispatcher.instance.onPlatformBrightnessChanged;
     PlatformDispatcher.instance.onPlatformBrightnessChanged = () {
       prevBrightnessCallback?.call();
+      // On macOS, pinning NSWindow.appearance in explicit Light/Dark mode
+      // reports the pinned brightness on FlutterViewController rather than the
+      // OS brightness; native KVO on NSApp.effectiveAppearance tracks live OS
+      // changes accurately while pinned.
+      if (Platform.isMacOS && _themeMode != ThemeMode.system) {
+        return;
+      }
       handleSystemDarkChange(
         PlatformDispatcher.instance.platformBrightness == Brightness.dark,
       );
@@ -268,6 +276,7 @@ class HettatViewModel extends ChangeNotifier {
       effectiveIsDark,
       isSystemMode: _themeMode == ThemeMode.system,
     );
+    notifyListeners();
 
     await recheckTools();
   }
@@ -303,6 +312,8 @@ class HettatViewModel extends ChangeNotifier {
 
   Future<void> downloadFfmpeg() async {
     if (_isDownloadingFfmpeg || _isProcessing) return;
+    final dlDone = Completer<void>();
+    _activeDownloadDone = dlDone;
     final resuming = _isFfmpegDownloadPaused;
     _isDownloadingFfmpeg = true;
     _isFfmpegDownloadPaused = false;
@@ -341,6 +352,10 @@ class HettatViewModel extends ChangeNotifier {
       _addLog(LogLevel.error, 'FFmpeg download failed: $e');
     } finally {
       _isDownloadingFfmpeg = false;
+      if (!dlDone.isCompleted) dlDone.complete();
+      if (identical(_activeDownloadDone, dlDone)) {
+        _activeDownloadDone = null;
+      }
       notifyListeners();
     }
   }
@@ -681,6 +696,13 @@ class HettatViewModel extends ChangeNotifier {
     }
     if (_isDownloadingFfmpeg) {
       _repository.stopFfmpegDownloadForAppExit();
+      final pendingDl = _activeDownloadDone;
+      if (pendingDl != null) {
+        await pendingDl.future.timeout(
+          const Duration(milliseconds: 500),
+          onTimeout: () {},
+        );
+      }
     }
     await _preferencesService?.flush();
   }

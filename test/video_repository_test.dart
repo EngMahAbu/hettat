@@ -179,7 +179,7 @@ map auto_home           0    0         0   100%   /System/Volumes/Data/home
       }
     });
 
-    test('parseSha256Sidecar and computeFileSha256 verify known digest',
+    test('parseSha256Sidecar, buildSha256SidecarUri, and computeFileSha256 verify exact digest',
         () async {
       const sampleSidecar =
           '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1  ffmpeg.zip\n';
@@ -188,17 +188,246 @@ map auto_home           0    0         0   100%   /System/Volumes/Data/home
         '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1',
       );
 
+      expect(
+        FfmpegDownloader.buildSha256SidecarUri(
+          'https://ffmpeg.martin-riedl.de/download/macos/arm64/123/ffmpeg.zip?mirror=eu',
+        ).toString(),
+        'https://ffmpeg.martin-riedl.de/download/macos/arm64/123/ffmpeg.zip.sha256?mirror=eu',
+      );
+
       final tempDir = await Directory.systemTemp.createTemp('hettat_sha_');
       try {
         final f = File(p.join(tempDir.path, 'hello.txt'));
         await f.writeAsBytes(utf8.encode('hettat-macos'));
-        // Known SHA-256 of UTF-8 "hettat-macos":
-        // echo -n "hettat-macos" | sha256sum -> 03b66f92db2cc7897ba13ce27dc810427f59a32bd868b07b5cc71e303a28119b
+        // Exact SHA-256 of UTF-8 "hettat-macos" (`printf 'hettat-macos' | sha256sum`):
+        const expectedDigest =
+            '5df41027f59fc293af9e48e80f61a94b16543b1cf48f9962ce95f71c2b292dbd';
         final actual = await FfmpegDownloader.computeFileSha256(f);
-        expect(actual.length, 64);
-        expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(actual), isTrue);
+        expect(actual, expectedDigest);
       } finally {
         await tempDir.delete(recursive: true);
+      }
+    });
+
+    test(
+        'transient .sha256 HTTP 503 preserves cached zips while SHA-256 mismatch wipes cache',
+        () async {
+      final tempBin = await Directory.systemTemp.createTemp('hettat_sha_http_');
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      try {
+        final ffmpegBytes = utf8.encode('fake-ffmpeg-archive-bytes');
+        final ffprobeBytes = utf8.encode('fake-ffprobe-archive-bytes');
+
+        final tmpA = File(p.join(tempBin.path, 'ref_a'));
+        final tmpB = File(p.join(tempBin.path, 'ref_b'));
+        await tmpA.writeAsBytes(ffmpegBytes);
+        await tmpB.writeAsBytes(ffprobeBytes);
+        final ffmpegSha = await FfmpegDownloader.computeFileSha256(tmpA);
+        final ffprobeSha = await FfmpegDownloader.computeFileSha256(tmpB);
+        await tmpA.delete();
+        await tmpB.delete();
+
+        var archiveFetches = 0;
+        var shaMode = '503'; // '503' -> 'valid' -> 'mismatch'
+
+        server.listen((req) async {
+          final path = req.uri.path;
+          if (path == '/v1/ffmpeg.zip') {
+            archiveFetches++;
+            req.response.statusCode = HttpStatus.ok;
+            req.response.contentLength = ffmpegBytes.length;
+            req.response.add(ffmpegBytes);
+          } else if (path == '/v1/ffprobe.zip') {
+            archiveFetches++;
+            req.response.statusCode = HttpStatus.ok;
+            req.response.contentLength = ffprobeBytes.length;
+            req.response.add(ffprobeBytes);
+          } else if (path.endsWith('.sha256')) {
+            if (shaMode == '503') {
+              req.response.statusCode = HttpStatus.serviceUnavailable;
+              req.response.write('temporary outage');
+            } else if (shaMode == 'mismatch') {
+              req.response.statusCode = HttpStatus.ok;
+              req.response.write('${'0' * 64}  archive.zip\n');
+            } else {
+              req.response.statusCode = HttpStatus.ok;
+              final sha =
+                  path.contains('ffmpeg.zip') ? ffmpegSha : ffprobeSha;
+              req.response.write('$sha  archive.zip\n');
+            }
+          } else {
+            req.response.statusCode = HttpStatus.notFound;
+          }
+          await req.response.close();
+        });
+
+        final base = 'http://${server.address.address}:${server.port}';
+        final downloader = FfmpegDownloader();
+        final cacheDir = Directory(p.join(tempBin.path, '.download_cache'));
+
+        // 1. Transient 503 on `.sha256` fails WITHOUT wiping the downloaded zips
+        await expectLater(
+          downloader.downloadAndVerifyMacOSArchivesForTesting(
+            targetBinDir: tempBin,
+            ffmpegUrl: '$base/v1/ffmpeg.zip',
+            ffprobeUrl: '$base/v1/ffprobe.zip',
+            onProgress: (_, _) {},
+          ),
+          throwsA(isA<FfmpegException>()),
+        );
+        expect(archiveFetches, 2);
+        expect(
+          await File(p.join(cacheDir.path, 'ffmpeg-macos.zip.done')).exists(),
+          isTrue,
+        );
+        expect(
+          await File(p.join(cacheDir.path, 'ffprobe-macos.zip.done')).exists(),
+          isTrue,
+        );
+
+        // 2. Retrying once `.sha256` recovers reuses cached zips (0 extra archive downloads!)
+        shaMode = 'valid';
+        await downloader.downloadAndVerifyMacOSArchivesForTesting(
+          targetBinDir: tempBin,
+          ffmpegUrl: '$base/v1/ffmpeg.zip',
+          ffprobeUrl: '$base/v1/ffprobe.zip',
+          onProgress: (_, _) {},
+        );
+        expect(archiveFetches, 2);
+
+        // 3. Actual SHA-256 mismatch wipes `.download_cache` so bad `.done` files cannot stick
+        shaMode = 'mismatch';
+        await expectLater(
+          downloader.downloadAndVerifyMacOSArchivesForTesting(
+            targetBinDir: tempBin,
+            ffmpegUrl: '$base/v1/ffmpeg.zip',
+            ffprobeUrl: '$base/v1/ffprobe.zip',
+            onProgress: (_, _) {},
+          ),
+          throwsA(isA<FfmpegException>()),
+        );
+        expect(await cacheDir.exists(), isFalse);
+      } finally {
+        await server.close(force: true);
+        if (await tempBin.exists()) {
+          await tempBin.delete(recursive: true);
+        }
+      }
+    });
+
+    test(
+        'cross-release redirect change aborts stale 206 stream and restarts cleanly from byte 0',
+        () async {
+      final tempBin = await Directory.systemTemp.createTemp('hettat_redir_');
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      try {
+        final v2Ffmpeg = utf8.encode('NEW-RELEASE-V2-FFMPEG-CLEAN-ARCHIVE');
+        final v2Ffprobe = utf8.encode('NEW-RELEASE-V2-FFPROBE-CLEAN-ARCHIVE');
+
+        final tmpA = File(p.join(tempBin.path, 'v2_a'));
+        final tmpB = File(p.join(tempBin.path, 'v2_b'));
+        await tmpA.writeAsBytes(v2Ffmpeg);
+        await tmpB.writeAsBytes(v2Ffprobe);
+        final v2FfmpegSha = await FfmpegDownloader.computeFileSha256(tmpA);
+        final v2FfprobeSha = await FfmpegDownloader.computeFileSha256(tmpB);
+        await tmpA.delete();
+        await tmpB.delete();
+
+        final base = 'http://${server.address.address}:${server.port}';
+
+        // Seed partial cache from an older `/v1/ffmpeg.zip` session ("OLD-V1-PARTIAL")
+        final cacheDir = Directory(p.join(tempBin.path, '.download_cache'));
+        await cacheDir.create(recursive: true);
+        final partialFfmpeg = File(p.join(cacheDir.path, 'ffmpeg-macos.zip'));
+        await partialFfmpeg.writeAsBytes(utf8.encode('OLD-V1-PARTIAL'));
+        await File('${partialFfmpeg.path}.url')
+            .writeAsString('$base/v1/ffmpeg.zip');
+        await File('${partialFfmpeg.path}.total').writeAsString('100');
+
+        var chunksSentOnStale206 = 0;
+        var cleanFullGets = 0;
+
+        server.listen((req) async {
+          final path = req.uri.path;
+          if (path == '/latest/ffmpeg.zip') {
+            req.response.statusCode = HttpStatus.temporaryRedirect;
+            req.response.headers.set(HttpHeaders.locationHeader, '/v2/ffmpeg.zip');
+            await req.response.close();
+            return;
+          }
+          if (path == '/latest/ffprobe.zip') {
+            req.response.statusCode = HttpStatus.temporaryRedirect;
+            req.response.headers
+                .set(HttpHeaders.locationHeader, '/v2/ffprobe.zip');
+            await req.response.close();
+            return;
+          }
+          if (path == '/v2/ffmpeg.zip') {
+            final range = req.headers.value(HttpHeaders.rangeHeader);
+            if (range != null) {
+              // Simulate upstream honoring Range on the new release URL with a slow body:
+              // client must abort immediately instead of waiting to drain all 64 chunks!
+              req.response.statusCode = HttpStatus.partialContent;
+              req.response.bufferOutput = false;
+              req.response.headers.set(
+                HttpHeaders.contentRangeHeader,
+                'bytes 14-1048575/1048576',
+              );
+              try {
+                for (var i = 0; i < 64; i++) {
+                  chunksSentOnStale206++;
+                  req.response.add(List<int>.filled(16384, 0x41));
+                  await req.response.flush();
+                  await Future<void>.delayed(const Duration(milliseconds: 25));
+                }
+                await req.response.close();
+              } catch (_) {}
+              return;
+            }
+            cleanFullGets++;
+            req.response.statusCode = HttpStatus.ok;
+            req.response.contentLength = v2Ffmpeg.length;
+            req.response.add(v2Ffmpeg);
+            await req.response.close();
+            return;
+          }
+          if (path == '/v2/ffprobe.zip') {
+            req.response.statusCode = HttpStatus.ok;
+            req.response.contentLength = v2Ffprobe.length;
+            req.response.add(v2Ffprobe);
+            await req.response.close();
+            return;
+          }
+          if (path == '/v2/ffmpeg.zip.sha256') {
+            req.response.statusCode = HttpStatus.ok;
+            req.response.write('$v2FfmpegSha  ffmpeg.zip\n');
+            await req.response.close();
+            return;
+          }
+          if (path == '/v2/ffprobe.zip.sha256') {
+            req.response.statusCode = HttpStatus.ok;
+            req.response.write('$v2FfprobeSha  ffprobe.zip\n');
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.notFound;
+          await req.response.close();
+        });
+
+        final downloader = FfmpegDownloader();
+        await downloader.downloadAndVerifyMacOSArchivesForTesting(
+          targetBinDir: tempBin,
+          ffmpegUrl: '$base/latest/ffmpeg.zip',
+          ffprobeUrl: '$base/latest/ffprobe.zip',
+          onProgress: (_, _) {},
+        );
+        expect(cleanFullGets, 1);
+        expect(chunksSentOnStale206, lessThan(10));
+      } finally {
+        await server.close(force: true);
+        if (await tempBin.exists()) {
+          await tempBin.delete(recursive: true);
+        }
       }
     });
 

@@ -231,12 +231,26 @@ jobs:
           mkdir -p "$DMG_STAGE"
           ditto "$APP_PATH" "$DMG_STAGE/Hettat.app"
           ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create \
-            -volname "Hettat" \
-            -srcfolder "$DMG_STAGE" \
-            -ov \
-            -format UDZO \
-            "$DMG_ARCHIVE"
+
+          # Retry hdiutil create up to 3 times to guard against transient
+          # Spotlight (`mds`/`mdworker`) "Resource busy" locks on macOS runners.
+          DMG_OK=0
+          for attempt in 1 2 3; do
+            rm -f "$DMG_ARCHIVE"
+            if hdiutil create \
+              -volname "Hettat" \
+              -srcfolder "$DMG_STAGE" \
+              -ov \
+              -format UDZO \
+              "$DMG_ARCHIVE"; then
+              DMG_OK=1
+              break
+            fi
+            echo "hdiutil create failed on attempt $attempt; retrying in 3s..."
+            sleep 3
+          done
+          [[ "$DMG_OK" == "1" ]]
+          hdiutil verify "$DMG_ARCHIVE"
 
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v7
