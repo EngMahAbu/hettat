@@ -25,8 +25,9 @@ class UrlOpener {
     required String body,
   }) {
     const maxBodyChars = 3500;
+    final pasteShortcut = Platform.isMacOS ? 'Cmd+V' : 'Ctrl+V';
     final trimmedBody = body.length > maxBodyChars
-        ? '${body.substring(0, maxBodyChars)}\n\n... *(truncated — full diagnostic report was copied to your clipboard; paste here with Ctrl+V)*'
+        ? '${body.substring(0, maxBodyChars)}\n\n... *(truncated — full diagnostic report was copied to your clipboard; paste here with $pasteShortcut)*'
         : body;
 
     final uri = Uri.parse(githubNewIssueUrl).replace(

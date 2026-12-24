@@ -61,8 +61,8 @@ git commit -am "chore(release): prepare v1.1.0"
 git push -u origin release/1.1.0
 ```
 
-3. Open a PR **`release/1.1.0` → `master`**. Wait for CI (`Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`), merge with **Create a merge commit**, and delete `release/1.1.0` on GitHub.
-4. Tag and push the release on `master` (this automatically triggers `.github/workflows/release.yml` to build and publish all 3 release archives):
+3. Open a PR **`release/1.1.0` → `master`**. Wait for CI (`Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`, `Build macOS (arm64)`), merge with **Create a merge commit**, and delete `release/1.1.0` on GitHub.
+4. Tag and push the release on `master` (this automatically triggers `.github/workflows/release.yml` to build and publish all release archives):
    ```bash
    git checkout master && git pull origin master
    git tag -a v1.1.0 -m "Release v1.1.0"
@@ -103,12 +103,14 @@ git push -u origin hotfix/<short-name>
 ## Recommended GitHub Settings
 
 If you protect branches in **Settings → Rules → Rulesets** on GitHub:
-- **`master`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`.
-- **`develop`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`.
+- **`master`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`, `Build macOS (arm64)`.
+- **`develop`**: Require pull request before merging, block force pushes and deletion, and require status checks: `Analyze & Test`, `Build Linux (x64)`, `Build Windows (x64)`, `Build macOS (arm64)`.
 - **Release artifacts**: Pushing a `v*` tag automatically publishes:
-  - `hettat-linux-x64-<tag>.tar.gz`
-  - `hettat-windows-x64-<tag>.zip` (uses system FFmpeg)
-  - `hettat-windows-x64-with-ffmpeg-<tag>.zip` (bundles `ffmpeg.exe` and `ffprobe.exe`)
+  - `Hettat-Setup-<tag>.exe` (Windows installer with bundled `ffmpeg.exe` & `ffprobe.exe`)
+  - `hettat-windows-x64-with-ffmpeg-<tag>.zip` (portable Windows with bundled FFmpeg)
+  - `hettat-windows-x64-<tag>.zip` (lightweight portable Windows)
+  - `hettat-linux-x64-<tag>.tar.gz` (Linux x64)
+  - `hettat-macos-arm64-<tag>.zip` (macOS Apple Silicon — experimental)
 
 ### Future CI Tuning Ideas
 CI already skips docs-only changes (`paths-ignore: ['**.md']`). If running full Linux and Windows release builds on every code PR ever feels slow, consider:
